@@ -133,48 +133,99 @@ function extractAllCnpjs(text: string): string[] {
   return Array.from(new Set(matches.map((m) => onlyDigits(m))));
 }
 
-function detectCompanyAndIssuerCnpj(
-  text: string,
-  fallbackCompany: CompanyCode,
-): { company: CompanyCode; issuerCnpj: string } {
-  const cnpjs = extractAllCnpjs(text);
-  const digitsOnly = onlyDigits(text);
-
-  if (
-    cnpjs.includes(COMPANY_CONFIG['0301'].cnpjDigits) ||
-    digitsOnly.includes(COMPANY_CONFIG['0301'].cnpjDigits)
-  ) {
-    return {
-      company: '0301',
-      issuerCnpj: COMPANY_CONFIG['0301'].cnpjDigits,
-    };
-  }
-
-  if (
-    cnpjs.includes(COMPANY_CONFIG['0202'].cnpjDigits) ||
-    digitsOnly.includes(COMPANY_CONFIG['0202'].cnpjDigits)
-  ) {
-    return {
-      company: '0202',
-      issuerCnpj: COMPANY_CONFIG['0202'].cnpjDigits,
-    };
-  }
-
-  return {
-    company: fallbackCompany,
-    issuerCnpj: COMPANY_CONFIG[fallbackCompany].cnpjDigits,
-  };
-}
-
 function extractAccessKey(text: string): string | undefined {
-  // 44 digits possibly separated by spaces every 4 digits
-  const spacedMatch = text.match(/(?:\d{4}[\s.-]?){10}\d{4}/);
+  // 44 digits possibly separated by spaces every 4 digits (e.g. "3126 1233 2401 ...")
+  const spacedMatch = text.match(/(?:\d{4}[\s.-]*){10}\d{4}/);
   if (spacedMatch) {
     const clean = onlyDigits(spacedMatch[0]);
     if (clean.length === 44) return clean;
   }
   const plainMatch = text.match(/\b(\d{44})\b/);
-  return plainMatch ? plainMatch[1] : undefined;
+  if (plainMatch) return plainMatch[1];
+
+  // Fallback for irregular chunk spacing across 44 consecutive digits
+  const looseMatch = text.match(/(?<!\d)(?:\d[\s.-]?){43}\d(?!\d)/);
+  if (looseMatch) {
+    const clean = onlyDigits(looseMatch[0]);
+    if (clean.length === 44) return clean;
+  }
+
+  return undefined;
+}
+
+function detectCompanyAndIssuerCnpj(
+  firstPageText: string,
+  combinedText: string,
+  sourceSlot: FileSlotKey,
+  accessKey?: string,
+): { company: CompanyCode; issuerCnpj: string; requiresCoverageCopy: boolean } {
+  const cnpj0301 = COMPANY_CONFIG['0301'].cnpjDigits;
+  const cnpj0202 = COMPANY_CONFIG['0202'].cnpjDigits;
+
+  // Camada 1 (Prioridade Máxima): Origem do Card de Upload (Card 2 -> Empresa 0301)
+  if (sourceSlot === 'nf0301') {
+    return {
+      company: '0301',
+      issuerCnpj: cnpj0301,
+      requiresCoverageCopy: true,
+    };
+  }
+
+  // Camada 2: CNPJ Normalizado (apenas dígitos) ou Razão Social "DISTRIBUIDORA IGARAPE" no cabeçalho/emitente
+  const cnpjs = extractAllCnpjs(combinedText);
+  const digitsOnly = onlyDigits(combinedText);
+  const destHeaderIdx = firstPageText.search(/DESTINAT[ÁA]RIO\s*\/?\s*REMETENTE/i);
+  const emitterHeaderSlice =
+    destHeaderIdx > 0
+      ? firstPageText.slice(0, destHeaderIdx)
+      : firstPageText.split('\n').slice(0, 24).join('\n');
+  const emitterHeaderUpper = normalizeTextUpper(emitterHeaderSlice);
+
+  if (
+    cnpjs.includes(cnpj0301) ||
+    digitsOnly.includes(cnpj0301) ||
+    emitterHeaderUpper.includes('DISTRIBUIDORA IGARAPE')
+  ) {
+    return {
+      company: '0301',
+      issuerCnpj: cnpj0301,
+      requiresCoverageCopy: true,
+    };
+  }
+
+  // Camada 3: CNPJ embutido na Chave de Acesso de 44 dígitos (posições 6..20)
+  const resolvedKey = accessKey || extractAccessKey(combinedText);
+  if (resolvedKey && resolvedKey.length === 44) {
+    const keyCnpj = resolvedKey.slice(6, 20);
+    if (keyCnpj === cnpj0301) {
+      return {
+        company: '0301',
+        issuerCnpj: cnpj0301,
+        requiresCoverageCopy: true,
+      };
+    }
+    if (keyCnpj === cnpj0202) {
+      return {
+        company: '0202',
+        issuerCnpj: cnpj0202,
+        requiresCoverageCopy: false,
+      };
+    }
+  }
+
+  if (cnpjs.includes(cnpj0202) || digitsOnly.includes(cnpj0202)) {
+    return {
+      company: '0202',
+      issuerCnpj: cnpj0202,
+      requiresCoverageCopy: false,
+    };
+  }
+
+  return {
+    company: '0202',
+    issuerCnpj: cnpj0202,
+    requiresCoverageCopy: false,
+  };
 }
 
 function extractDanfeNfNumber(lines: string[], fullText: string): string | undefined {
@@ -555,7 +606,7 @@ function classifyDanfePaymentCondition(
 
 export async function parseInvoicePdfFiles(
   files: UploadedPdfFile[],
-  slotCompany: CompanyCode,
+  _slotCompany: CompanyCode,
   sourceSlot: FileSlotKey,
 ): Promise<InvoiceRecord[]> {
   if (files.length === 0) return [];
@@ -579,7 +630,13 @@ export async function parseInvoicePdfFiles(
     const combinedText = group.pages.map((p) => p.text).join('\n');
     const combinedLines = group.pages.flatMap((p) => p.lines);
 
-    const { company, issuerCnpj } = detectCompanyAndIssuerCnpj(combinedText, slotCompany);
+    const accessKey = group.accessKey || extractAccessKey(combinedText);
+    const { company, issuerCnpj, requiresCoverageCopy } = detectCompanyAndIssuerCnpj(
+      firstPage.text,
+      combinedText,
+      sourceSlot,
+      accessKey,
+    );
     const nfNumber = group.nfNumber || padNf(String(idx + 1));
     const nfNormalized = normalizeDigits(nfNumber);
     const serieMatch = combinedText.match(/S[ÉE]RIE\s*[:.]?\s*(\d{1,3})/i);
@@ -611,7 +668,7 @@ export async function parseInvoicePdfFiles(
       pedido,
       nfNumber,
       nfNormalized,
-      accessKey: group.accessKey,
+      accessKey,
       serie: serieMatch ? serieMatch[1].padStart(3, '0') : '001',
       issueDate,
       customerName: customer.name,
@@ -626,7 +683,7 @@ export async function parseInvoicePdfFiles(
       paymentCondition: paymentInfo.paymentCondition,
       paymentConditionLabel: paymentInfo.paymentConditionLabel,
       paymentTermMatched: paymentInfo.paymentTermMatched,
-      requiresCoverageCopy: company === '0301',
+      requiresCoverageCopy,
       coverageCopyDone: false,
       value,
       grossWeightKg,
@@ -1168,9 +1225,27 @@ function drawCoverPages(
   // Coverage Banner (Empresa 0301)
   if (summary.coverageRecords.length > 0) {
     const pedidoList = summary.coverageRecords
-      .map((r) => `${r.pedido} (NF ${r.nfNumber} - ${r.customerName})`)
+      .map((r) => `Ped ${r.pedido} (NF ${r.nfNumber} - ${r.customerName})`)
       .join('; ');
-    const covBoxH = 40;
+    const fullCovMsg = sanitizePdfText(
+      `Tirar copia fisica dos pedidos: ${pedidoList} e arquivar na pasta de cobertura.`,
+    );
+
+    // Word-wrap across lines inside the cover box so all 0301 orders are shown in full
+    const wrappedLines: string[] = [];
+    let currentLine = '';
+    for (const word of fullCovMsg.split(' ')) {
+      const candidate = currentLine ? `${currentLine} ${word}` : word;
+      if (candidate.length > 106) {
+        if (currentLine) wrappedLines.push(currentLine);
+        currentLine = word;
+      } else {
+        currentLine = candidate;
+      }
+    }
+    if (currentLine) wrappedLines.push(currentLine);
+
+    const covBoxH = 24 + wrappedLines.length * 11;
     page.drawRectangle({
       x: margin,
       y: cursorY - covBoxH,
@@ -1192,21 +1267,15 @@ function drawCoverPages(
         color: rgb(0.573, 0.251, 0.055),
       },
     );
-    page.drawText(
-      sanitizePdfText(
-        truncateText(
-          `Tirar copia fisica dos pedidos ${pedidoList} e arquivar na pasta de cobertura.`,
-          96,
-        ),
-      ),
-      {
+    wrappedLines.forEach((lineText, idx) => {
+      page.drawText(lineText, {
         x: margin + 10,
-        y: cursorY - 29,
-        size: 7.8,
+        y: cursorY - 27 - idx * 11,
+        size: 7.4,
         font: fontRegular,
         color: rgb(0.573, 0.251, 0.055),
-      },
-    );
+      });
+    });
     cursorY -= covBoxH + 10;
   }
 

@@ -218,9 +218,9 @@ export function AuditTableSection({
                       </td>
 
                       <td className="px-3 py-3 whitespace-nowrap">
-                        {rec.company === '0301' ? (
+                        {rec.company === '0301' || rec.requiresCoverageCopy ? (
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[12px] font-semibold tabular-nums whitespace-nowrap">
-                            0301 Cobertura
+                            0301 • Cópia Cobertura
                           </span>
                         ) : (
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-[12px] font-semibold tabular-nums whitespace-nowrap">
@@ -324,13 +324,21 @@ export function AuditTableSection({
                             <span>{rec.coverageCopyDone ? 'Cópia OK' : 'Cópia Cobertura'}</span>
                           </span>
                         ) : rec.status === 'divergencia' ? (
-                          <span
-                            role="status"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-label text-[12px] font-semibold whitespace-nowrap"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>Divergência</span>
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              role="status"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-error-container text-on-error-container font-label text-[12px] font-semibold whitespace-nowrap"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>Divergência</span>
+                            </span>
+                            {(rec.company === '0301' || rec.requiresCoverageCopy) && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-[11px] font-semibold whitespace-nowrap">
+                                <Copy className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                <span>{rec.coverageCopyDone ? 'Cópia OK' : 'Cópia Cobertura'}</span>
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span
                             role="status"

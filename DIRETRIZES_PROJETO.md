@@ -30,7 +30,11 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
    - **Endereço:** `RODOVIA BR 381 KM520 N9301, SN - Complemento: KM462 GALPA001 - GROTA DAS MESSIAS - IGARAPE/MG - CEP: 32517-899`
    - **Telefone:** `(31) 3363-4611` | **CRT:** `3 - REGIME NORMAL`
    - **Padrão do Pedido:** Qualquer número após `/Num.Pedido:` (Regex: `/Num\.Pedido:\s*(\d+)/i`)
-   - **Regra Obrigatória (Cópia para Cobertura):** Todo pedido/nota identificado com o CNPJ da Empresa `0301` DEVE gerar alerta destacado na tela e na Folha de Rosto do PDF final instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
+   - **Detecção Redundante em 3 Camadas (basta 1 verdadeira para `empresa = '0301'` e `requerCobertura = true`):**
+     1. **Card de Upload (Prioridade Máxima):** Todo PDF enviado no Card 2 (*Notas Fiscais — Empresa 0301*).
+     2. **CNPJ / Razão Social:** CNPJ normalizado `33240107000166` ou texto `DISTRIBUIDORA IGARAPE` no cabeçalho/emitente da DANFE (mesmo se enviada no Card 1).
+     3. **Chave de Acesso NF-e (44 dígitos):** CNPJ embutido em `chave.slice(6, 20) === '33240107000166'`.
+   - **Regra Obrigatória (Cópia para Cobertura):** Todo pedido/nota identificado como Empresa `0301` (`requerCobertura = true`) DEVE aparecer no filtro **"Cobertura 0301 (X)"**, exibir o selo âmbar **"0301 • Cópia Cobertura"**, alimentar o banner amarelo na tela e o bloco na Folha de Rosto do PDF final instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
 
 ## 3. Regras de Leitura das Notas Fiscais (DANFE TOTVS)
 - **Suporte Universal a Múltiplos Arquivos PDF (`multiple`):** Todos os cards de upload (Notas Fiscais Empresa `0202`, Notas Fiscais Empresa `0301` e Boletos Consolidados) aceitam múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando arquivos em sequência sem duplicar arquivos com mesmo nome e tamanho.

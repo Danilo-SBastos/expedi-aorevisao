@@ -188,14 +188,41 @@ export function sortAndLabelBoletos(boletos: BoletoItem[]): BoletoItem[] {
   }));
 }
 
+export function isCoverageRecord(record: InvoiceRecord): boolean {
+  return record.company === '0301' || record.requiresCoverageCopy;
+}
+
+export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true;
+    case 'cobertura':
+      return isCoverageRecord(record);
+    case 'divergencia':
+      return record.status === 'divergencia';
+    case 'with-boleto':
+      return record.boletos.length > 0;
+    case 'no-boleto':
+      return (
+        record.boletos.length === 0 &&
+        (record.isBonificacao || record.paymentCondition === 'avista_pix')
+      );
+    default:
+      return true;
+  }
+}
+
 export function getRecordFilterCategory(record: InvoiceRecord): Exclude<AuditFilter, 'all'> {
   if (record.status === 'divergencia') {
     return 'divergencia';
   }
-  if (record.requiresCoverageCopy) {
+  if (isCoverageRecord(record)) {
     return 'cobertura';
   }
-  if (record.isBonificacao || (record.boletos.length === 0 && record.paymentCondition === 'avista_pix')) {
+  if (
+    record.isBonificacao ||
+    (record.boletos.length === 0 && record.paymentCondition === 'avista_pix')
+  ) {
     return 'no-boleto';
   }
   if (record.boletos.length > 0) {
@@ -233,10 +260,19 @@ export function pairInvoicesWithBoletos(
   rawInvoices: InvoiceRecord[],
   rawBoletos: BoletoItem[],
 ): { pairedInvoices: InvoiceRecord[]; unmatchedBoletos: BoletoItem[] } {
-  // Route order: Empresa 0202 in original order, followed by Empresa 0301 in original order
+  // Normalize 0301 / requiresCoverageCopy consistency and sort route: 0202 followed by 0301
+  const normalizedInvoices = rawInvoices.map((inv) => {
+    const coverage = isCoverageRecord(inv);
+    return {
+      ...inv,
+      company: coverage ? ('0301' as const) : inv.company,
+      requiresCoverageCopy: coverage,
+    };
+  });
+
   const orderedInvoices = [
-    ...rawInvoices.filter((inv) => inv.company === '0202'),
-    ...rawInvoices.filter((inv) => inv.company === '0301'),
+    ...normalizedInvoices.filter((inv) => !isCoverageRecord(inv)),
+    ...normalizedInvoices.filter((inv) => isCoverageRecord(inv)),
   ];
 
   const usedBoletoIds = new Set<string>();
@@ -351,12 +387,12 @@ export function computeAuditSummary(
     0,
   );
 
-  const withBoletoCount = records.filter((r) => getRecordFilterCategory(r) === 'with-boleto').length;
-  const noBoletoCount = records.filter((r) => getRecordFilterCategory(r) === 'no-boleto').length;
-  const coberturaCount = records.filter((r) => getRecordFilterCategory(r) === 'cobertura').length;
-  const divergenciaCount = records.filter((r) => getRecordFilterCategory(r) === 'divergencia').length;
+  const withBoletoCount = records.filter((r) => matchesAuditFilter(r, 'with-boleto')).length;
+  const noBoletoCount = records.filter((r) => matchesAuditFilter(r, 'no-boleto')).length;
+  const coberturaCount = records.filter((r) => matchesAuditFilter(r, 'cobertura')).length;
+  const divergenciaCount = records.filter((r) => matchesAuditFilter(r, 'divergencia')).length;
 
-  const coverageRecords = records.filter((r) => r.requiresCoverageCopy);
+  const coverageRecords = records.filter(isCoverageRecord);
   const divergenceRecords = records.filter((r) => r.status === 'divergencia');
 
   return {
@@ -393,9 +429,7 @@ export function filterRecords(
   const normalizedQuery = query.trim().toLowerCase();
 
   return records.filter((record) => {
-    const category = getRecordFilterCategory(record);
-    const matchesFilter = filter === 'all' || category === filter;
-    if (!matchesFilter) return false;
+    if (!matchesAuditFilter(record, filter)) return false;
 
     if (!normalizedQuery) return true;
 
