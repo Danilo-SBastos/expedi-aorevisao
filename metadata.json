@@ -1,0 +1,6 @@
+{
+  "name": "Auditoria & Pareador de Carga",
+  "description": "Conferência automática e 100% local de Notas Fiscais (Empresas 0202 e 0301), Boletos consolidados e cobertura da rota de expedição.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

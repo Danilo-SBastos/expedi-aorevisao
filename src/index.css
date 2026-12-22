@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  /* Color tokens from Stitch design */
+  --color-primary: #1D4ED8;
+  --color-primary-hover: #1E40AF;
+  --color-on-primary: #FFFFFF;
+  --color-primary-container: #EFF6FF;
+  --color-on-primary-container: #1E40AF;
+
+  --color-header-navy: #0F172A;
+  --color-on-header-navy: #FFFFFF;
+  --color-header-navy-muted: #94A3B8;
+
+  --color-surface: #F8FAFC;
+  --color-on-surface: #0F172A;
+  --color-surface-card: #FFFFFF;
+  --color-on-surface-card: #0F172A;
+  --color-surface-subtle: #F1F5F9;
+  --color-on-surface-muted: #475569;
+
+  --color-outline: #E2E8F0;
+  --color-outline-strong: #CBD5E1;
+
+  --color-success: #04845C;
+  --color-success-container: #ECFDF5;
+  --color-on-success-container: #065F46;
+  --color-success-border: #A7F3D0;
+
+  --color-warning: #AE5F05;
+  --color-warning-container: #FFFBEB;
+  --color-on-warning-container: #92400E;
+  --color-warning-border: #FDE68A;
+
+  --color-error: #DC2626;
+  --color-error-container: #FEF2F2;
+  --color-on-error-container: #991B1B;
+  --color-error-border: #FECACA;
+
+  /* Fonts: Plus Jakarta Sans (Display/Titles/KPIs), DM Sans (Body/Labels), Red Hat Mono (Codes/Numeric) */
+  --font-headline: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-title: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-kpi: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+  --font-label: "DM Sans", system-ui, sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-DEFAULT: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Subtle row highlight when navigating from alert banner */
+@keyframes rowFlash {
+  0% {
+    background-color: #DBEAFE;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.animate-row-flash {
+  animation: rowFlash 1.4s cubic-bezier(0.16, 1, 0.3, 1);
+}

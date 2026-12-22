@@ -1,0 +1,760 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Expedição — Pareador &amp; Auditor de Carga NF + Boleto</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="7b8c71284a5f378f===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1D4ED8',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#EFF6FF',
+        'on-primary-container': '#1E40AF',
+        'header-navy': '#0F172A',
+        'on-header-navy': '#FFFFFF',
+        'header-navy-muted': '#94A3B8',
+        'surface': '#F8FAFC',
+        'on-surface': '#0F172A',
+        'surface-card': '#FFFFFF',
+        'on-surface-card': '#0F172A',
+        'surface-subtle': '#F1F5F9',
+        'on-surface-muted': '#475569',
+        'outline': '#E2E8F0',
+        'outline-strong': '#CBD5E1',
+        'success': '#04845C',
+        'success-container': '#ECFDF5',
+        'on-success-container': '#065F46',
+        'warning': '#AE5F05',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        'error': '#DC2626',
+        'error-container': '#FEF2F2',
+        'on-error-container': '#991B1B',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'kpi': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'kpi-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '600' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="min-h-screen bg-surface text-on-surface font-body flex flex-col">
+
+  <!-- Top Navigation Bar (#0F172A Deep Navy) -->
+  <header class="bg-header-navy text-on-header-navy border-b border-outline/10 sticky top-0 z-40">
+    <div class="max-w-[1280px] mx-auto px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+      <!-- Left: Brand Icon + Title + Subtitle -->
+      <div class="flex items-center gap-gutter-md">
+        <div class="w-10 h-10 rounded bg-primary flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[22px] text-on-primary" aria-hidden="true">inventory_2</span>
+        </div>
+        <div class="flex flex-col">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-header-navy">
+            Auditoria &amp; Pareador de Carga
+          </h1>
+          <p data-design-text-token="body-sm" class="font-body text-body-sm text-header-navy-muted">
+            Conferência automática de Notas Fiscais, Boletos e Cobertura
+          </p>
+        </div>
+      </div>
+
+      <!-- Right: Security Pill + Limpar Carga -->
+      <div class="flex items-center gap-gutter-sm">
+        <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">verified_user</span>
+          <span data-design-text-token="label-md">Processamento 100% Local (Seguro)</span>
+        </span>
+
+        <button id="btn-clear-load" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded border border-header-navy-muted/40 text-on-header-navy font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-on-header-navy/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">delete_sweep</span>
+          <span data-design-text-token="label-md">Limpar Carga</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Single-Column Workspace (max-width 1280px) -->
+  <main class="flex-1 w-full max-w-[1280px] mx-auto px-gutter-lg py-gutter-xl pb-28 flex flex-col gap-section">
+
+    <!-- STEP 1: Selecione os Arquivos da Rota -->
+    <section aria-labelledby="step-1-heading" class="flex flex-col gap-gutter-md">
+      <div class="flex items-center justify-between gap-gutter-md">
+        <h2 id="step-1-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+          1. Selecione os Arquivos da Rota
+        </h2>
+      </div>
+
+      <!-- 3-Column Dropzone Grid -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
+
+        <!-- Card 1 (Required): Notas Fiscais — Empresa 0202 -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-4 h-full transition-colors duration-state-change hover:border-primary">
+          <header class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">description</span>
+              </div>
+              <div class="flex flex-col gap-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface text-balance">
+                    Notas Fiscais — Empresa 0202
+                  </h3>
+                </div>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                  União Boscatti • Pedidos 15xxxx • Arraste o PDF da rota
+                </p>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container shrink-0">
+              Obrigatório
+            </span>
+          </header>
+
+          <footer class="flex items-center justify-between gap-2 pt-3 border-t border-outline">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-md" class="tabular-nums">notas_rota.pdf (14 NFs)</span>
+            </span>
+            <button type="button" class="font-label text-label-md text-primary hover:underline">
+              <span data-design-text-token="label-md">Trocar</span>
+            </button>
+          </footer>
+        </article>
+
+        <!-- Card 2 (Optional): Notas Fiscais — Empresa 0301 -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-4 h-full transition-colors duration-state-change hover:border-primary">
+          <header class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded bg-warning-container text-on-warning-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">content_copy</span>
+              </div>
+              <div class="flex flex-col gap-1">
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface text-balance">
+                  Notas Fiscais — Empresa 0301
+                </h3>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                  Distribuidora Igarapé • Pedidos 00xxxx • Opcional
+                </p>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-2 py-0.5 rounded-full bg-surface-subtle text-on-surface-muted shrink-0">
+              Opcional
+            </span>
+          </header>
+
+          <footer class="flex items-center justify-between gap-2 pt-3 border-t border-outline">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-md" class="tabular-nums">adad_0301.pdf (1 NF)</span>
+            </span>
+            <button type="button" class="font-label text-label-md text-primary hover:underline">
+              <span data-design-text-token="label-md">Trocar</span>
+            </button>
+          </footer>
+        </article>
+
+        <!-- Card 3 (Required): Boletos Consolidados -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-4 h-full transition-colors duration-state-change hover:border-primary">
+          <header class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[20px]" aria-hidden="true">receipt_long</span>
+              </div>
+              <div class="flex flex-col gap-1">
+                <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">
+                  Boletos Consolidados
+                </h3>
+                <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                  PDF único dos boletos emitidos • Ordenação automática por vencimento
+                </p>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container shrink-0">
+              Obrigatório
+            </span>
+          </header>
+
+          <footer class="flex items-center justify-between gap-2 pt-3 border-t border-outline">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+              <span data-design-text-token="label-md" class="tabular-nums">boletos_carga.pdf (14 títulos)</span>
+            </span>
+            <button type="button" class="font-label text-label-md text-primary hover:underline">
+              <span data-design-text-token="label-md">Trocar</span>
+            </button>
+          </footer>
+        </article>
+
+      </div>
+
+      <!-- Centered Primary CTA + Helper Tooltip -->
+      <div class="flex flex-col items-center gap-gutter-sm pt-2">
+        <div class="flex flex-wrap items-center justify-center gap-gutter-md">
+          <button id="btn-process-load" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">fact_check</span>
+            <span data-design-text-token="label-lg">Processar e Auditar Carga</span>
+          </button>
+
+          <div class="relative">
+            <button id="btn-help-toggle" type="button" aria-expanded="false" aria-controls="help-tooltip-panel" class="inline-flex items-center gap-1.5 px-3 py-2 rounded text-on-surface-muted font-label text-label-md hover:bg-surface-subtle hover:text-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">help_outline</span>
+              <span data-design-text-token="label-md">Como usar em 3 passos</span>
+            </button>
+
+            <div id="help-tooltip-panel" hidden class="absolute left-0 md:left-1/2 md:-translate-x-1/2 mt-2 w-80 bg-header-navy text-on-header-navy rounded-md p-4 shadow-lg z-30 border border-outline/20">
+              <p data-design-text-token="label-md" class="font-label text-label-md mb-2">Fluxo rápido da expedição:</p>
+              <ol class="list-decimal list-inside flex flex-col gap-1.5 font-body text-body-sm text-header-navy-muted">
+                <li>Anexe os PDFs das NFs (0202 e opcional 0301) e o PDF único de Boletos.</li>
+                <li>Clique em Processar para parear automaticamente na ordem da rota.</li>
+                <li>Confira os alertas de cobertura/bonificação e baixe o PDF final intercalado.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: Resumo Executivo e Alertas da Carga -->
+    <section aria-labelledby="step-2-heading" class="flex flex-col gap-gutter-md">
+      <h2 id="step-2-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+        2. Resumo Executivo e Alertas da Carga
+      </h2>
+
+      <!-- 4 KPI Summary Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md items-stretch">
+
+        <!-- KPI 1: Total de Notas -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+          <header class="flex items-center justify-between gap-2">
+            <h3 data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Total de Notas</h3>
+            <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">description</span>
+          </header>
+          <div class="flex flex-col gap-1">
+            <p data-design-text-token="kpi-lg" class="font-kpi text-kpi-lg text-on-surface tabular-nums">15 NFs</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">14 Emp. 0202 • 1 Emp. 0301</p>
+          </div>
+        </article>
+
+        <!-- KPI 2: Boletos Casados -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+          <header class="flex items-center justify-between gap-2">
+            <h3 data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Boletos Casados</h3>
+            <span class="material-symbols-outlined text-[20px] text-success" aria-hidden="true">check_circle</span>
+          </header>
+          <div class="flex flex-col gap-1">
+            <p data-design-text-token="kpi-lg" class="font-kpi text-kpi-lg text-on-surface tabular-nums">14 Pares</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-success-container">100% das vendas vinculadas</p>
+          </div>
+        </article>
+
+        <!-- KPI 3: Peso Bruto Total -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+          <header class="flex items-center justify-between gap-2">
+            <h3 data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Peso Bruto Total</h3>
+            <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">local_shipping</span>
+          </header>
+          <div class="flex flex-col gap-1">
+            <p data-design-text-token="kpi-lg" class="font-kpi text-kpi-lg text-on-surface tabular-nums">18.420 kg</p>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Carga consolidada da rota</p>
+          </div>
+        </article>
+
+        <!-- KPI 4: Divergências -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="bg-surface-card border border-outline rounded-md p-5 flex flex-col justify-between gap-2 h-full">
+          <header class="flex items-center justify-between gap-2">
+            <h3 data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Divergências</h3>
+            <span class="material-symbols-outlined text-[20px] text-error" aria-hidden="true">error_outline</span>
+          </header>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2">
+              <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-error-container text-on-error-container font-label text-label-lg whitespace-nowrap tabular-nums">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">warning</span>
+                <span data-design-text-token="label-lg">1 Atenção</span>
+              </span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">1 item sem cobrança (CFOP 5910)</p>
+          </div>
+        </article>
+
+      </div>
+
+      <!-- Two Prominent Callout Banners Stacked Cleanly -->
+      <div class="flex flex-col gap-gutter-sm">
+
+        <!-- Amber Warning Banner (Left border 4px) -->
+        <div role="alert" class="bg-warning-container border border-outline border-l-4 border-l-warning rounded-md p-4 flex items-start gap-3">
+          <span class="material-symbols-outlined text-[22px] text-warning shrink-0 mt-0.5" aria-hidden="true">content_copy</span>
+          <div class="flex flex-col gap-1">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-warning-container">
+              Ação Obrigatória — Cópia para Cobertura (Empresa 0301)
+            </h3>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-warning-container tabular-nums">
+              Tirar cópia física e arquivar na pasta de cobertura dos pedidos: <strong class="font-semibold">006011 (NF 000015607 - Supermercados BH)</strong>.
+            </p>
+          </div>
+        </div>
+
+        <!-- Red Alert Banner (Left border 4px) -->
+        <div role="alert" class="bg-error-container border border-outline border-l-4 border-l-error rounded-md p-4 flex items-start gap-3">
+          <span class="material-symbols-outlined text-[22px] text-error shrink-0 mt-0.5" aria-hidden="true">report</span>
+          <div class="flex flex-col gap-1">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-error-container">
+              Índice de Divergências Encontradas (1 item)
+            </h3>
+            <ul class="list-disc list-inside font-body text-body-md text-on-error-container tabular-nums">
+              <li data-design-text-token="body-md">
+                <strong class="font-semibold">Pedido 154039 (NF 000375364)</strong>: CFOP 5910 (Remessa em Bonificação) — Sem boleto vinculado (Isento de cobrança)
+              </li>
+            </ul>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- STEP 3: Conferência Detalhada na Ordem da Rota -->
+    <section aria-labelledby="step-3-heading" class="flex flex-col gap-gutter-md">
+      <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+        <h2 id="step-3-heading" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+          3. Conferência Detalhada na Ordem da Rota
+        </h2>
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">
+          Exibindo <span id="visible-count">5</span> registros de amostra da rota
+        </span>
+      </div>
+
+      <!-- Executive Data Table Container -->
+      <div data-component-id="table-interactive" data-component-type="table" data-component-variant="interactive" class="bg-surface-card border border-outline rounded-md overflow-hidden">
+        <!-- Table Header: Filter Pills + Search Input -->
+        <div class="p-4 border-b border-outline flex flex-wrap items-center justify-between gap-gutter-md bg-surface-card">
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Filtros rápidos da carga">
+            <button type="button" data-filter="all" class="filter-pill px-3.5 py-1.5 rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-md" class="tabular-nums">Todas (15)</span>
+            </button>
+            <button type="button" data-filter="with-boleto" class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-subtle text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-md" class="tabular-nums">Com Boleto (13)</span>
+            </button>
+            <button type="button" data-filter="no-boleto" class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-subtle text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-md" class="tabular-nums">Sem Boleto / Bonificação (1)</span>
+            </button>
+            <button type="button" data-filter="cobertura" class="filter-pill px-3.5 py-1.5 rounded-full bg-surface-subtle text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change whitespace-nowrap">
+              <span data-design-text-token="label-md" class="tabular-nums">Cobertura 0301 (1)</span>
+            </button>
+          </div>
+
+          <div class="relative w-full sm:w-80">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+            <input id="table-search" type="search" placeholder="Buscar por Pedido, NF ou Cliente..." aria-label="Buscar por Pedido, NF ou Cliente" class="w-full pl-9 pr-3 py-2 rounded border border-outline-strong bg-surface font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary focus:ring-1 focus:ring-primary">
+          </div>
+        </div>
+
+        <!-- Table -->
+        <div class="w-full overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead class="bg-surface-subtle border-b border-outline">
+              <tr>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Ordem</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Empresa</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Pedido</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Nota Fiscal</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Cliente / Destinatário</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">CFOP / Operação</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Valor NF</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Boleto(s) Pareado(s)</span>
+                </th>
+                <th scope="col" class="px-2.5 py-3 text-left whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Status</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body" class="divide-y divide-outline">
+
+              <!-- Row 1: Single-installment (0202) -->
+              <tr data-category="with-boleto" data-search="156073 000375360 Comercial Resende Fonseca Ltda 5401" class="hover:bg-surface transition-colors duration-state-change">
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">#01</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">
+                    0202
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">156073</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">000375360</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Comercial Resende Fonseca Ltda</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">5401 • Venda c/ ST</span>
+                </td>
+                <td class="px-2.5 py-3.5 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">R$ 3.644,19</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">receipt</span>
+                    <span data-design-text-token="label-sm">1/1 • Venc. 18/01/2027 • R$ 3.644,19</span>
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+                    <span data-design-text-token="label-sm">OK</span>
+                  </span>
+                </td>
+              </tr>
+
+              <!-- Row 2: Multi-installment (2 boletos) -->
+              <tr data-category="with-boleto" data-search="156088 000375361 Distribuidora Central Minas Ltda 5102" class="hover:bg-surface transition-colors duration-state-change">
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">#02</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">
+                    0202
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">156088</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">000375361</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Distribuidora Central Minas Ltda</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">5102 • Venda Mercadoria</span>
+                </td>
+                <td class="px-2.5 py-3.5 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">R$ 8.920,00</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <div class="flex flex-col items-start gap-1">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                      <span data-design-text-token="label-sm">1/2 Venc. 18/01 • R$ 4.460,00</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-success-container text-on-success-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                      <span data-design-text-token="label-sm">2/2 Venc. 17/02 • R$ 4.460,00</span>
+                    </span>
+                  </div>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+                    <span data-design-text-token="label-sm">OK</span>
+                  </span>
+                </td>
+              </tr>
+
+              <!-- Row 3: Empresa 0301 Cobertura (Pedido 006011) -->
+              <tr data-category="cobertura" data-search="006011 000015607 Supermercados BH 5405 Cobertura 0301" class="bg-warning-container/30 hover:bg-warning-container/50 transition-colors duration-state-change">
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">#03</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                    0301 Cobertura
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">006011</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">000015607</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Supermercados BH</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">5405 • Venda Cobertura</span>
+                </td>
+                <td class="px-2.5 py-3.5 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">R$ 5.180,40</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">receipt</span>
+                    <span data-design-text-token="label-sm">1/1 • Venc. 20/01/2027 • R$ 5.180,40</span>
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">content_copy</span>
+                    <span data-design-text-token="label-sm">Cópia Cobertura</span>
+                  </span>
+                </td>
+              </tr>
+
+              <!-- Row 4: Bonificação CFOP 5910 (Pedido 154039) -->
+              <tr data-category="no-boleto" data-search="154039 000375364 Mercado Bom Preço 5910 Bonificação" class="bg-error-container/25 hover:bg-error-container/40 transition-colors duration-state-change">
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">#04</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">
+                    0202
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">154039</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">000375364</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Mercado Bom Preço S/A</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-error-container tabular-nums">5910 • Remessa em Bonificação</span>
+                </td>
+                <td class="px-2.5 py-3.5 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">R$ 640,00</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-surface-subtle text-on-surface-muted font-label text-label-sm whitespace-nowrap">
+                    <span data-design-text-token="label-sm">Sem Boleto (Bonificação)</span>
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+                    <span data-design-text-token="label-sm">OK</span>
+                  </span>
+                </td>
+              </tr>
+
+              <!-- Row 5: Single-installment (0202) -->
+              <tr data-category="with-boleto" data-search="156104 000375368 Atacadão Vale Verde Ltda 5401" class="hover:bg-surface transition-colors duration-state-change">
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">#05</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="label-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm tabular-nums">
+                    0202
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface tabular-nums">156104</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="mono-md" class="font-mono text-mono-md text-on-surface-muted tabular-nums">000375368</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Atacadão Vale Verde Ltda</span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted tabular-nums">5401 • Venda c/ ST</span>
+                </td>
+                <td class="px-2.5 py-3.5 text-right whitespace-nowrap">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums">R$ 4.215,80</span>
+                </td>
+                <td class="px-2.5 py-3.5">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-label-sm tabular-nums whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" aria-hidden="true">receipt</span>
+                    <span data-design-text-token="label-sm">1/1 • Venc. 19/01/2027 • R$ 4.215,80</span>
+                  </span>
+                </td>
+                <td class="px-2.5 py-3.5 whitespace-nowrap">
+                  <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-sm whitespace-nowrap">
+                    <span class="material-symbols-outlined text-[14px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+                    <span data-design-text-token="label-sm">OK</span>
+                  </span>
+                </td>
+              </tr>
+
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Empty search state -->
+        <div id="empty-search-state" hidden class="p-8 text-center">
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted">
+            Nenhum pedido ou nota fiscal encontrado para o filtro atual.
+          </p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Sticky Bottom Export Bar -->
+  <footer class="sticky bottom-0 z-30 bg-surface-card border-t border-outline shadow-lg">
+    <div class="max-w-[1280px] mx-auto px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-2.5">
+        <span class="material-symbols-outlined text-[20px] text-success" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">check_circle</span>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface tabular-nums">
+          <strong class="font-semibold">Pronto para impressão:</strong> Folha de Rosto + 15 Notas + 14 Boletos intercalados
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-gutter-sm">
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-surface-card text-on-surface border border-outline-strong font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+          <span data-design-text-token="label-lg">Baixar Só Boletos Reordenados</span>
+        </button>
+
+        <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-primary text-on-primary font-label text-label-lg transition-colors duration-state-change ease-state-change hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">print</span>
+          <span data-design-text-token="label-lg">Baixar PDF Final para Impressão</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const helpBtn = document.getElementById('btn-help-toggle');
+      const helpPanel = document.getElementById('help-tooltip-panel');
+      if (helpBtn && helpPanel) {
+        helpBtn.addEventListener('click', function () {
+          const isHidden = helpPanel.hasAttribute('hidden');
+          if (isHidden) {
+            helpPanel.removeAttribute('hidden');
+            helpBtn.setAttribute('aria-expanded', 'true');
+          } else {
+            helpPanel.setAttribute('hidden', '');
+            helpBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      const filterButtons = document.querySelectorAll('.filter-pill');
+      const searchInput = document.getElementById('table-search');
+      const tableRows = document.querySelectorAll('#audit-table-body tr');
+      const emptyState = document.getElementById('empty-search-state');
+      const visibleCount = document.getElementById('visible-count');
+      let currentFilter = 'all';
+
+      function applyFilters() {
+        const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+        let count = 0;
+        tableRows.forEach(function (row) {
+          const cat = row.getAttribute('data-category') || '';
+          const searchable = (row.getAttribute('data-search') || '').toLowerCase();
+          const matchesFilter = currentFilter === 'all' || cat === currentFilter;
+          const matchesQuery = !query || searchable.includes(query);
+          if (matchesFilter && matchesQuery) {
+            row.removeAttribute('hidden');
+            count += 1;
+          } else {
+            row.setAttribute('hidden', '');
+          }
+        });
+        if (visibleCount) visibleCount.textContent = String(count);
+        if (emptyState) {
+          if (count === 0) emptyState.removeAttribute('hidden');
+          else emptyState.setAttribute('hidden', '');
+        }
+      }
+
+      filterButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          currentFilter = btn.getAttribute('data-filter') || 'all';
+          filterButtons.forEach(function (b) {
+            b.classList.remove('bg-primary', 'text-on-primary');
+            b.classList.add('bg-surface-subtle', 'text-on-surface-muted');
+          });
+          btn.classList.remove('bg-surface-subtle', 'text-on-surface-muted');
+          btn.classList.add('bg-primary', 'text-on-primary');
+          applyFilters();
+        });
+      });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', applyFilters);
+      }
+    })();
+  </script>
+
+
+</body></html>

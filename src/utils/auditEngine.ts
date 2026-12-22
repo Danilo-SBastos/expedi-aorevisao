@@ -1,0 +1,346 @@
+import type {
+  AuditFilter,
+  AuditSummary,
+  BoletoItem,
+  InvoiceRecord,
+} from '../types/audit';
+import {
+  formatCnpjOrCpf,
+  formatCurrencyBRL,
+  normalizeDigits,
+  normalizeTextUpper,
+} from './formatters';
+
+interface CfopAuditResult {
+  valid: boolean;
+  isBonificacao: boolean;
+  operationLabel: string;
+  reason?: string;
+}
+
+export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): CfopAuditResult {
+  const cleanCfop = cfop.replace(/\D/g, '');
+  const natNorm = normalizeTextUpper(naturezaRaw);
+
+  if (cleanCfop === '5401') {
+    const matchesNatureza =
+      !natNorm ||
+      natNorm.includes('VENDA PRODUCAO') ||
+      natNorm.includes('VENDA PROD') ||
+      natNorm.includes('5401');
+    return {
+      valid: matchesNatureza,
+      isBonificacao: false,
+      operationLabel: 'Venda c/ ST',
+      reason: matchesNatureza
+        ? undefined
+        : `CFOP 5401 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: VENDA PRODUCAO ESTAB.`,
+    };
+  }
+
+  if (cleanCfop === '5405') {
+    const matchesNatureza =
+      !natNorm ||
+      natNorm.includes('VENDA MERC') ||
+      natNorm.includes('RECEB') ||
+      natNorm.includes('TERC') ||
+      natNorm.includes('SUBST') ||
+      natNorm.includes('5405');
+    return {
+      valid: matchesNatureza,
+      isBonificacao: false,
+      operationLabel: 'Revenda Substituído',
+      reason: matchesNatureza
+        ? undefined
+        : `CFOP 5405 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: VENDA MERC. RECEB.TERC.`,
+    };
+  }
+
+  if (cleanCfop === '5910') {
+    const matchesNatureza =
+      !natNorm ||
+      natNorm.includes('BONIFIC') ||
+      natNorm.includes('DOACAO') ||
+      natNorm.includes('BRINDE') ||
+      natNorm.includes('5910');
+    return {
+      valid: matchesNatureza,
+      isBonificacao: true,
+      operationLabel: 'Remessa em Bonificação',
+      reason: matchesNatureza
+        ? undefined
+        : `CFOP 5910 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: REMESSA EM BONIFICACAO.`,
+    };
+  }
+
+  return {
+    valid: false,
+    isBonificacao: natNorm.includes('BONIFIC'),
+    operationLabel: naturezaRaw ? naturezaRaw.slice(0, 26) : 'Operação não mapeada',
+    reason: cleanCfop
+      ? `CFOP ${cleanCfop} fora da tabela padrão (5401, 5405, 5910) — Natureza: "${naturezaRaw || 'não informada'}".`
+      : `CFOP não identificado na DANFE — Natureza: "${naturezaRaw || 'não informada'}".`,
+  };
+}
+
+export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['status'] {
+  if (record.divergenceReasons.length > 0) {
+    return 'divergencia';
+  }
+  if (!record.isBonificacao && record.boletos.length === 0) {
+    return 'divergencia';
+  }
+  if (record.requiresCoverageCopy) {
+    return 'cobertura';
+  }
+  return 'ok';
+}
+
+export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord {
+  const reasons: string[] = [];
+
+  const cfopAudit = validateCfopAndNatureza(record.cfop, record.naturezaOperacao);
+  if (!cfopAudit.valid && cfopAudit.reason) {
+    reasons.push(cfopAudit.reason);
+  }
+
+  if (!record.isBonificacao) {
+    if (record.boletos.length === 0) {
+      if (record.declaredDuplicates.length === 0) {
+        reasons.push(
+          `CFOP ${record.cfop || 'Venda'} sem boleto vinculado (verificar se pagamento à vista / sem duplicata).`,
+        );
+      } else {
+        reasons.push(
+          `Venda (${record.cfop || 'NF'}) com ${record.declaredDuplicates.length} duplicata(s) declarada(s), mas nenhum boleto encontrado no PDF.`,
+        );
+      }
+    } else {
+      const sumBoletos = record.boletos.reduce((acc, b) => acc + b.amount, 0);
+      const diff = sumBoletos - record.value;
+      if (record.value > 0 && Math.abs(diff) > 0.02) {
+        reasons.push(
+          `Soma dos boletos (${formatCurrencyBRL(sumBoletos)}) difere do valor da NF (${formatCurrencyBRL(record.value)}): ${diff > 0 ? '+' : ''}${formatCurrencyBRL(diff)}.`,
+        );
+      }
+
+      // Validate Beneficiário CNPJ mirror (DANFE Emitente x Boleto Beneficiário)
+      const mismatchedBeneficiary = record.boletos.find(
+        (b) => b.beneficiaryCnpj && record.issuerCnpj && b.beneficiaryCnpj !== record.issuerCnpj,
+      );
+      if (mismatchedBeneficiary) {
+        reasons.push(
+          `Divergência cadastral: CNPJ do Beneficiário no boleto (${formatCnpjOrCpf(mismatchedBeneficiary.beneficiaryCnpj ?? '')}) difere do Emitente da DANFE (${formatCnpjOrCpf(record.issuerCnpj)}).`,
+        );
+      }
+
+      // Validate Pagador CPF/CNPJ mirror (DANFE Destinatário x Boleto Pagador)
+      if (record.customerCnpjDigits) {
+        const mismatchedPayer = record.boletos.find(
+          (b) => b.payerCnpj && b.payerCnpj !== record.customerCnpjDigits,
+        );
+        if (mismatchedPayer) {
+          reasons.push(
+            `Divergência cadastral: CPF/CNPJ do Pagador no boleto (${formatCnpjOrCpf(mismatchedPayer.payerCnpj ?? '')}) difere do Destinatário da DANFE (${formatCnpjOrCpf(record.customerCnpjDigits)}).`,
+          );
+        }
+      }
+    }
+  } else if (record.boletos.length > 0) {
+    reasons.push(
+      `CFOP 5910 (Bonificação) isento de cobrança, mas possui ${record.boletos.length} boleto(s) vinculado(s).`,
+    );
+  }
+
+  const updated: InvoiceRecord = {
+    ...record,
+    cfopValid: cfopAudit.valid,
+    divergenceReasons: reasons,
+  };
+  updated.status = computeRecordStatus(updated);
+  return updated;
+}
+
+export function sortAndLabelBoletos(boletos: BoletoItem[]): BoletoItem[] {
+  const sorted = [...boletos].sort((a, b) => {
+    if (a.dueDateSortKey !== b.dueDateSortKey) {
+      return a.dueDateSortKey.localeCompare(b.dueDateSortKey);
+    }
+    const instA = a.installmentNumber ?? 99;
+    const instB = b.installmentNumber ?? 99;
+    if (instA !== instB) return instA - instB;
+    return a.sourcePageIndex - b.sourcePageIndex;
+  });
+
+  const total = sorted.length;
+  return sorted.map((b, idx) => ({
+    ...b,
+    installmentLabel: `${idx + 1}/${total}`,
+  }));
+}
+
+export function getRecordFilterCategory(record: InvoiceRecord): Exclude<AuditFilter, 'all'> {
+  if (record.status === 'divergencia') {
+    return 'divergencia';
+  }
+  if (record.requiresCoverageCopy) {
+    return 'cobertura';
+  }
+  if (record.isBonificacao) {
+    return 'no-boleto';
+  }
+  if (record.boletos.length > 0) {
+    return 'with-boleto';
+  }
+  return 'no-boleto';
+}
+
+export function pairInvoicesWithBoletos(
+  rawInvoices: InvoiceRecord[],
+  rawBoletos: BoletoItem[],
+): { pairedInvoices: InvoiceRecord[]; unmatchedBoletos: BoletoItem[] } {
+  // Route order: Empresa 0202 in original order, followed by Empresa 0301 in original order
+  const orderedInvoices = [
+    ...rawInvoices.filter((inv) => inv.company === '0202'),
+    ...rawInvoices.filter((inv) => inv.company === '0301'),
+  ];
+
+  const usedBoletoIds = new Set<string>();
+
+  const pairedInvoices = orderedInvoices.map((inv, idx) => {
+    const invNfNorm = inv.nfNormalized || normalizeDigits(inv.nfNumber);
+    const invPedNorm = normalizeDigits(inv.pedido);
+
+    const matched = rawBoletos.filter((b) => {
+      if (usedBoletoIds.has(b.id)) return false;
+
+      // 1) If both beneficiary CNPJ and issuer CNPJ are known, they must agree
+      if (b.beneficiaryCnpj && inv.issuerCnpj && b.beneficiaryCnpj !== inv.issuerCnpj) {
+        return false;
+      }
+
+      // 2) NF number match (normalized without leading zeros)
+      const bNfNorm = b.nfBaseNumber || (b.nfNumber ? normalizeDigits(b.nfNumber) : '');
+      const nfMatches = Boolean(invNfNorm && bNfNorm && invNfNorm === bNfNorm);
+
+      // 3) Fallback pedido match
+      const bPedNorm = b.pedido ? normalizeDigits(b.pedido) : '';
+      const pedMatches = Boolean(invPedNorm && bPedNorm && invPedNorm === bPedNorm);
+
+      if (!nfMatches && !pedMatches) return false;
+
+      // 4) If both payer CNPJ and customer CNPJ are known, prefer strict CNPJ agreement
+      //    when multiple NFs could share a base number across companies
+      if (b.payerCnpj && inv.customerCnpjDigits && b.payerCnpj !== inv.customerCnpjDigits) {
+        // Only reject here if beneficiary CNPJ wasn't verified; if issuer+NF matched, allow
+        // rebuildInvoiceDivergences to flag the CNPJ mismatch clearly for audit!
+        return Boolean(b.beneficiaryCnpj && inv.issuerCnpj && b.beneficiaryCnpj === inv.issuerCnpj);
+      }
+
+      return true;
+    });
+
+    matched.forEach((b) => usedBoletoIds.add(b.id));
+    const sortedMatched = sortAndLabelBoletos(matched);
+
+    return rebuildInvoiceDivergences({
+      ...inv,
+      orderIndex: idx + 1,
+      boletos: sortedMatched,
+    });
+  });
+
+  const unmatchedBoletos = rawBoletos.filter((b) => !usedBoletoIds.has(b.id));
+  return { pairedInvoices, unmatchedBoletos };
+}
+
+export function computeAuditSummary(
+  records: InvoiceRecord[],
+  unmatchedBoletos: BoletoItem[] = [],
+): AuditSummary {
+  const count0202 = records.filter((r) => r.company === '0202').length;
+  const count0301 = records.filter((r) => r.company === '0301').length;
+
+  const totalBillableNfs = records.filter((r) => !r.isBonificacao).length;
+  const pairedNfsCount = records.filter((r) => !r.isBonificacao && r.boletos.length > 0).length;
+  const totalBoletosCount = records.reduce((acc, r) => acc + r.boletos.length, 0);
+
+  const pairedPercentage =
+    totalBillableNfs > 0 ? Math.round((pairedNfsCount / totalBillableNfs) * 100) : 100;
+
+  const totalWeightKg = records.reduce((acc, r) => acc + r.grossWeightKg, 0);
+  const totalVolumes = records.reduce((acc, r) => acc + r.volumes, 0);
+  const totalValue = records.reduce((acc, r) => acc + r.value, 0);
+  const totalBoletosValue = records.reduce(
+    (acc, r) => acc + r.boletos.reduce((sum, b) => sum + b.amount, 0),
+    0,
+  );
+
+  const withBoletoCount = records.filter((r) => getRecordFilterCategory(r) === 'with-boleto').length;
+  const noBoletoCount = records.filter((r) => getRecordFilterCategory(r) === 'no-boleto').length;
+  const coberturaCount = records.filter((r) => getRecordFilterCategory(r) === 'cobertura').length;
+  const divergenciaCount = records.filter((r) => getRecordFilterCategory(r) === 'divergencia').length;
+
+  const coverageRecords = records.filter((r) => r.requiresCoverageCopy);
+  const divergenceRecords = records.filter((r) => r.status === 'divergencia');
+
+  return {
+    totalNfs: records.length,
+    count0202,
+    count0301,
+    pairedNfsCount,
+    totalBoletosCount,
+    totalBillableNfs,
+    pairedPercentage,
+    totalWeightKg,
+    totalVolumes,
+    totalValue,
+    totalBoletosValue,
+    filterCounts: {
+      all: records.length,
+      withBoleto: withBoletoCount,
+      noBoleto: noBoletoCount,
+      cobertura: coberturaCount,
+      divergencia: divergenciaCount,
+    },
+    coverageRecords,
+    divergenceRecords,
+    unmatchedBoletos,
+    totalDivergenceIssues: divergenceRecords.length + unmatchedBoletos.length,
+  };
+}
+
+export function filterRecords(
+  records: InvoiceRecord[],
+  filter: AuditFilter,
+  query: string,
+): InvoiceRecord[] {
+  const normalizedQuery = query.trim().toLowerCase();
+
+  return records.filter((record) => {
+    const category = getRecordFilterCategory(record);
+    const matchesFilter = filter === 'all' || category === filter;
+    if (!matchesFilter) return false;
+
+    if (!normalizedQuery) return true;
+
+    const haystack = [
+      record.pedido,
+      record.nfNumber,
+      record.nfNormalized,
+      record.customerName,
+      record.customerCnpj,
+      record.customerCnpjDigits,
+      record.city,
+      record.cfop,
+      record.naturezaOperacao,
+      record.operationLabel,
+      record.company,
+      ...record.boletos.map((b) => `${b.dueDate} ${b.nossoNumero ?? ''} ${b.documentNumberRaw}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    return haystack.includes(normalizedQuery);
+  });
+}

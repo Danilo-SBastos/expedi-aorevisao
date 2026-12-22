@@ -1,0 +1,71 @@
+# Diretrizes Técnicas e Regras de Negócio — Pareador & Auditor de Carga (NF + Boleto)
+
+> **Regra Zero:** Toda alteração de código deve obedecer rigorosamente às regras fiscais, padrões de layout de PDF e diretrizes de segurança descritos neste arquivo. Nunca substituir dados reais extraídos dos PDFs por dados fictícios (mock) após a implementação.
+
+## 1. Arquitetura e Segurança (Compliance & LGPD)
+- **Processamento 100% Local (Client-Side):** Todo o parsing de texto (`pdfjs-dist`) e manipulação/mesclagem de páginas (`pdf-lib`) ocorre exclusivamente na memória do navegador do usuário.
+- **Zero Backend Externo / Zero Banco de Dados:** Não enviar PDFs, CNPJs, chaves de acesso, valores ou nomes de clientes para APIs externas, servidores ou bancos em nuvem.
+- **Preservação de UI:** Manter fielmente o layout executivo claro (Off-White `#F8FAFC` + Navy `#0F172A` + cards brancos) importado do Google Stitch, com fluxo guiado em 3 passos (`Entrada -> Auditoria -> Exportação`).
+- **Integridade Absoluta dos PDFs Originais (Não Alterar Conteúdo):**
+  - Nunca recriar, renderizar em `<canvas>`, converter em imagem ou reescrever o conteúdo das páginas das Notas Fiscais ou dos Boletos.
+  - Utilizar `pdfjs-dist` **exclusivamente em modo somente-leitura** para extrair os metadados de indexação (`NF`, `Pedido`, `CNPJ`, `CFOP`, `Vencimento` e `Valor`).
+  - Na montagem do PDF final com `pdf-lib`, utilizar obrigatoriamente `pdfDoc.copyPages(sourcePdf, [pageIndex])` para clonar binariamente cada página original intacta — preservando 100% dos vetores, fontes, códigos de barras, QR Codes PIX e layout fiscal exatamente como foram enviados, alterando apenas a ordem sequencial das páginas e inserindo a Folha de Rosto de auditoria na Página 1.
+
+## 2. Cadastro Oficial das Empresas Emitentes (Espelho Fiscal) e Regra de Cópia para Cobertura
+O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **exclusivamente pelo CNPJ do Emitente** extraído da DANFE (e/ou pelo card de upload em que o PDF foi enviado), nunca pelo prefixo do número do pedido. O campo `/Num.Pedido:` nos Dados Adicionais aceita qualquer sequência numérica (`/Num\.Pedido:\s*(\d+)/i`, padrão `xxxxxx`):
+
+1. **Empresa 0202**
+   - **Razão Social:** `UNIAO BOSCATTI PARTICIPACAO E ADMINISTRACAO S/A`
+   - **CNPJ:** `08.683.964/0002-74` (normalizado: `08683964000274`)
+   - **Inscrição Estadual:** `0019583930008`
+   - **Endereço:** `RODOVIA BR 381 - KM 520 N9301, SN - GROTA DE MESSIAS - IGARAPE/MG - CEP: 32517-899`
+   - **Telefone:** `(31) 3363-4611` | **CRT:** `3 - REGIME NORMAL`
+   - **Padrão do Pedido:** Qualquer número após `/Num.Pedido:` (Regex: `/Num\.Pedido:\s*(\d+)/i`)
+   - **Regra Operacional:** Fluxo padrão de expedição (não exige cópia de cobertura).
+
+2. **Empresa 0301**
+   - **Razão Social:** `DISTRIBUIDORA IGARAPE LTDA`
+   - **CNPJ:** `33.240.107/0001-66` (normalizado: `33240107000166`)
+   - **Inscrição Estadual:** `0034155770032`
+   - **Endereço:** `RODOVIA BR 381 KM520 N9301, SN - Complemento: KM462 GALPA001 - GROTA DAS MESSIAS - IGARAPE/MG - CEP: 32517-899`
+   - **Telefone:** `(31) 3363-4611` | **CRT:** `3 - REGIME NORMAL`
+   - **Padrão do Pedido:** Qualquer número após `/Num.Pedido:` (Regex: `/Num\.Pedido:\s*(\d+)/i`)
+   - **Regra Obrigatória (Cópia para Cobertura):** Todo pedido/nota identificado com o CNPJ da Empresa `0301` DEVE gerar alerta destacado na tela e na Folha de Rosto do PDF final instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
+
+## 3. Regras de Leitura das Notas Fiscais (DANFE TOTVS)
+- **Agrupamento Multi-Página:** Notas fiscais frequentemente possuem `FOLHA 01/02` e `FOLHA 02/02` (ou mais). Agrupar todas as folhas sequenciais que compartilham o mesmo **Número da NF** (`Ν. 000375360`) e **Chave de Acesso** em um único registro lógico de NF. Os boletos pareados devem ser inseridos **sempre após a última folha** da respectiva NF.
+- **Campos Extraídos por NF:**
+  - Número da NF (9 dígitos, normalizar para comparação sem zeros à esquerda, mantendo o formato original para exibição).
+  - CNPJ Emitente e Destinatário (normalizar apenas dígitos para cruzamento).
+  - Razão Social do Destinatário, Valor Total da Nota, Peso Bruto Total (kg), Quantidade de Volumes, Parcelas declaradas em `FATURA/DUPLICATAS` (`001 | DD/MM/AAAA | VALOR`), Código `CFOP` e texto da `NATUREZA DA OPERAÇÃO`.
+  - Número do Pedido (`/Num.Pedido: XXXXXX`) presente nas Informações Complementares.
+
+## 4. Auditoria de CFOP x Natureza da Operação
+Validar cada item/nota contra a tabela oficial da operação:
+- **CFOP `5401`:** Deve corresponder a `VENDA PRODUCAO ESTAB` (Venda c/ ST). Exige cobrança/boleto (salvo pagamento à vista/sem duplicata).
+- **CFOP `5405`:** Deve corresponder a `VENDA MERC. RECEB.TERC` (Revenda Substituído). Exige cobrança/boleto.
+- **CFOP `5910`:** Deve corresponder a `REMESSA EM BONIFICACAO` (Doação ou Brinde). **Isento de boleto** — a ausência de boleto neste CFOP é status **OK (Bonificação)** e NÃO deve ser tratada como erro de boleto faltando.
+- **Divergência:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
+
+## 5. Regras de Leitura e Pareamento dos Boletos (Banco do Brasil / TOTVS)
+- **1 Página A4 = 1 Único Boleto:** O layout do boleto contém duas vias na mesma folha (*Recibo do Pagador* na metade superior e *Ficha de Compensação* na metade inferior). O parser DEVE extrair apenas a primeira ocorrência de cada página para não duplicar títulos.
+- **Campos Extraídos por Boleto:**
+  - `Núm. do documento`: Ex. `000375361` ou `000375361/1` (extrair o número base da NF removendo sufixos de parcela e zeros à esquerda).
+  - `Beneficiário CNPJ`: Para distinguir `0202` (`08683964000274`) de `0301` (`33240107000166`).
+  - `Pagador CPF/CNPJ`: Apenas dígitos (`04641376016059`).
+  - `Data de Vencimento` (`DD/MM/AAAA`) e `(=) Valor do Documento`.
+- **Ordenação Cronológica de Parcelas (`1 NF -> N Boletos`):** Quando uma NF possuir 2 ou 3 boletos, vinculá-los todos à NF e ordená-los rigorosamente pela **Data de Vencimento** (mais próxima primeiro), usando o sufixo da parcela (`1/3`, `2/3`, `3/3`) como desempate.
+- **Validação de Espelho Cadastral e Financeira:**
+  - Validar obrigatoriamente se o **CNPJ do Beneficiário** (`08.683.964/0002-74` ou `33.240.107/0001-66`) e o **CPF/CNPJ do Pagador/Destinatário** são idênticos entre a DANFE e o Boleto. Qualquer divergência cadastral deve ser sinalizada no **Índice de Divergências**.
+  - Somar os valores dos boletos vinculados e comparar com o **Valor Total da NF** (tolerância de R$ 0,02). Divergências de soma, vendas (`5401`/`5405`) sem boleto ou boletos sobrando sem NF devem ir para o **Índice de Divergências**.
+
+## 6. Estrutura Obrigatória do PDF Final Gerado
+Ao clicar em exportar o PDF completo, gerar um único arquivo com:
+1. **Página 1 — Folha de Rosto / Relatório Executivo de Auditoria:**
+   - Cabeçalho com data/hora, espelho fiscal oficial completo (Razão Social, CNPJ, Inscrição Estadual, Endereço, Telefone e CRT) das empresas emitentes presentes na carga, e totais da carga (Qtd NFs `0202`, Qtd NFs `0301`, Qtd Boletos, Peso Bruto Total em kg e Volumes).
+   - **Bloco de Cópia para Cobertura (Destaque):** Lista explícita dos números de pedido extraídos (`/Num.Pedido:`) da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA` — CNPJ `33.240.107/0001-66`) que precisam de cópia na pasta de cobertura.
+   - **Índice de Divergências / Erros:** Tabela listando `Pedido | NF | Cliente | Descrição do Possível Erro` (ou selo verde *"Nenhuma divergência encontrada — Carga 100% conferida"*).
+   - **Resumo Ordenado da Rota:** Checklist sequencial de conferência rápida.
+2. **Páginas Seguintes — Pacote Intercalado na Ordem Exata da Rota (Clonagem Binária via `copyPages`):**
+   - Sequência: Notas da Empresa `0202` na ordem original (seguidas de todas as notas da Empresa `0301`, caso enviadas).
+   - Para cada NF: `Todas as folhas originais da NF (01/02, 02/02...)` → `Boleto(s) original(is) vinculado(s) ordenados por vencimento` → próxima NF.

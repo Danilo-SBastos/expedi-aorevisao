@@ -1,0 +1,88 @@
+export function formatCurrencyBRL(value: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(value);
+}
+
+export function formatWeightKg(value: number): string {
+  return `${new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value)} kg`;
+}
+
+export function formatOrderNumber(index: number): string {
+  return `#${String(index).padStart(2, '0')}`;
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(0)} KB`;
+  return `${(kb / 1024).toFixed(1)} MB`;
+}
+
+export function parseBrazilianNumber(raw: string): number {
+  const cleaned = raw.replace(/[^\d.,-]/g, '').trim();
+  if (!cleaned) return 0;
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    const lastComma = cleaned.lastIndexOf(',');
+    const lastDot = cleaned.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      return Number(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+    }
+    return Number(cleaned.replace(/,/g, '')) || 0;
+  }
+  if (cleaned.includes(',')) {
+    return Number(cleaned.replace(',', '.')) || 0;
+  }
+  return Number(cleaned) || 0;
+}
+
+export function parseBrDateToSortKey(dateStr: string): string {
+  const match = dateStr.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!match) return '9999-99-99';
+  const [, d, m, y] = match;
+  return `${y}-${m}-${d}`;
+}
+
+export function normalizeDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+/, '') || '0';
+}
+
+export function onlyDigits(raw: string): string {
+  return raw.replace(/\D/g, '');
+}
+
+export function padNf(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '000000000';
+  return digits.padStart(9, '0').slice(-9);
+}
+
+export function normalizeTextUpper(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function formatCnpjOrCpf(digits: string): string {
+  const clean = onlyDigits(digits);
+  if (clean.length === 14) {
+    return clean.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+  }
+  if (clean.length === 11) {
+    return clean.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+  }
+  return digits || 'Não identificado';
+}
+
+export function formatCountLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
