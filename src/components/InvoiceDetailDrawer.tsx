@@ -306,7 +306,9 @@ export function InvoiceDetailDrawer({
                 <p className="font-body text-[13px] text-on-surface-muted">
                   {record.isBonificacao
                     ? 'Nota de bonificação (CFOP 5910) isenta de cobrança bancária.'
-                    : 'Nenhum boleto vinculado a esta Nota Fiscal.'}
+                    : record.paymentCondition === 'avista_pix'
+                      ? `Sem Boleto (À Vista / Depósito / PIX)${record.paymentTermMatched ? ` — termo identificado na DANFE: "${record.paymentTermMatched}"` : ''}. Dispensado de boleto bancário.`
+                      : 'Nenhum boleto vinculado a esta Nota Fiscal.'}
                 </p>
               </div>
             ) : (

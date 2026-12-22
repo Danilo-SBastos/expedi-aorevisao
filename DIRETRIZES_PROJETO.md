@@ -42,12 +42,18 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
   - Razão Social do Destinatário, Valor Total da Nota, Peso Bruto Total (kg), Quantidade de Volumes, Parcelas declaradas em `FATURA/DUPLICATAS` (`001 | DD/MM/AAAA | VALOR`), Código `CFOP` e texto da `NATUREZA DA OPERAÇÃO`.
   - Número do Pedido (`/Num.Pedido: XXXXXX`) presente nas Informações Complementares.
 
-## 4. Auditoria de CFOP x Natureza da Operação
+## 4. Auditoria de CFOP x Natureza da Operação e Condição de Pagamento
 Validar cada item/nota contra a tabela oficial da operação:
-- **CFOP `5401`:** Deve corresponder a `VENDA PRODUCAO ESTAB` (Venda c/ ST). Exige cobrança/boleto (salvo pagamento à vista/sem duplicata).
-- **CFOP `5405`:** Deve corresponder a `VENDA MERC. RECEB.TERC` (Revenda Substituído). Exige cobrança/boleto.
+- **CFOP `5401`:** Deve corresponder a `VENDA PRODUCAO ESTAB` (Venda c/ ST).
+- **CFOP `5405`:** Deve corresponder a `VENDA MERC. RECEB.TERC` (Revenda Substituído).
 - **CFOP `5910`:** Deve corresponder a `REMESSA EM BONIFICACAO` (Doação ou Brinde). **Isento de boleto** — a ausência de boleto neste CFOP é status **OK (Bonificação)** e NÃO deve ser tratada como erro de boleto faltando.
-- **Divergência:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
+- **Divergência de CFOP:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
+
+Classificação automática da condição de pagamento na leitura da DANFE:
+1. **Caso 1 — Com Boleto (Duplicata):** Possui parcelas no quadro `FATURA/DUPLICATAS` (ex.: `001 | 18/01/2027 | 3.644,19`) com vencimento futuro — exige pareamento com o(s) boleto(s) correspondente(s).
+2. **Caso 2 — Bonificação / Troca (`CFOP 5910` ou remessa não onerosa):** Isento de cobrança (`Status: OK • Bonificação`).
+3. **Caso 3 — Pagamento À Vista / Depósito / PIX:** Quando `FATURA/DUPLICATAS` estiver vazio (ou com vencimento igual à data de emissão sem título bancário) E o texto da DANFE (`INFORMAÇÕES COMPLEMENTARES` ou `FATURA`) contiver termos como `A VISTA`, `À VISTA`, `DEPOSITO`, `DEPÓSITO`, `PIX`, `DINHEIRO`, `TRANSFERENCIA`, `TED` ou `ANTECIPADO`: classificar como **`Sem Boleto (À Vista / Depósito / PIX)`** com selo neutro/informativo e **NÃO** registrar como erro no Índice de Divergências.
+4. **Caso 4 — Venda sem Duplicata e sem Identificação:** Se for CFOP de venda (`5401` / `5405`), não houver duplicata nem termos de à vista/depósito/PIX, registrar no Índice de Divergências como: `"Venda sem duplicata e sem condição à vista/depósito identificada — verificar forma de pagamento"`.
 
 ## 5. Regras de Leitura e Pareamento dos Boletos (Banco do Brasil / TOTVS)
 - **Suporte a Múltiplos Arquivos PDF Simultâneos:** O Card 3 ("Boletos da Carga") aceita 1 ou múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando novos arquivos enviados sem duplicar arquivos com mesmo nome e tamanho.

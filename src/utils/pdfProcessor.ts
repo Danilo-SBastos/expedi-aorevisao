@@ -9,6 +9,7 @@ import {
   type DeclaredDuplicate,
   type FileSlotKey,
   type InvoiceRecord,
+  type PaymentCondition,
   type UploadedPdfFile,
 } from '../types/audit';
 import { validateCfopAndNatureza } from './auditEngine';
@@ -18,6 +19,7 @@ import {
   formatOrderNumber,
   formatWeightKg,
   normalizeDigits,
+  normalizeTextUpper,
   onlyDigits,
   padNf,
   parseBrDateToSortKey,
@@ -491,6 +493,66 @@ export async function inspectUploadedPdfFile(
   };
 }
 
+function classifyDanfePaymentCondition(
+  combinedText: string,
+  issueDate: string,
+  declaredDuplicates: DeclaredDuplicate[],
+  isBonificacao: boolean,
+): {
+  paymentCondition: PaymentCondition;
+  paymentConditionLabel: string;
+  paymentTermMatched?: string;
+} {
+  if (isBonificacao) {
+    return {
+      paymentCondition: 'bonificacao',
+      paymentConditionLabel: 'Bonificação / Não Onerosa',
+    };
+  }
+
+  const faturaSliceMatch = combinedText.match(
+    /FATURA\s*\/?\s*DUPLICATAS([\s\S]{0,600}?)(?:TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO)/i,
+  );
+  const infoCompMatch = combinedText.match(
+    /(?:DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES)([\s\S]*)/i,
+  );
+
+  const prioritizedSections = [faturaSliceMatch?.[1] ?? '', infoCompMatch?.[1] ?? '']
+    .filter(Boolean)
+    .join('\n');
+
+  const textToSearch = normalizeTextUpper(prioritizedSections || combinedText);
+  const cashMatch = textToSearch.match(
+    /\b(A\s+VISTA|DEPOSITO|PIX|DINHEIRO|TRANSFERENCIA|TED|ANTECIPADO)\b/,
+  );
+
+  const hasNoDuplicates = declaredDuplicates.length === 0;
+  const allDueSameAsIssue =
+    declaredDuplicates.length > 0 &&
+    issueDate !== 'Não identificada' &&
+    declaredDuplicates.every((dup) => dup.dueDate === issueDate);
+
+  if ((hasNoDuplicates || allDueSameAsIssue) && cashMatch) {
+    return {
+      paymentCondition: 'avista_pix',
+      paymentConditionLabel: 'Sem Boleto (À Vista / Depósito / PIX)',
+      paymentTermMatched: cashMatch[1],
+    };
+  }
+
+  if (declaredDuplicates.length > 0) {
+    return {
+      paymentCondition: 'boleto',
+      paymentConditionLabel: 'Com Boleto (Duplicata)',
+    };
+  }
+
+  return {
+    paymentCondition: 'indefinido',
+    paymentConditionLabel: 'Sem Duplicata / Verificar Pagamento',
+  };
+}
+
 export async function parseInvoicePdfFiles(
   files: UploadedPdfFile[],
   slotCompany: CompanyCode,
@@ -522,6 +584,7 @@ export async function parseInvoicePdfFiles(
     const nfNormalized = normalizeDigits(nfNumber);
     const serieMatch = combinedText.match(/S[ÉE]RIE\s*[:.]?\s*(\d{1,3})/i);
     const dateMatch = firstPage.text.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+    const issueDate = dateMatch ? dateMatch[1] : 'Não identificada';
 
     const customer = extractCustomerInfo(firstPage.lines, issuerCnpj);
     const naturezaOperacao = extractNaturezaOperacao(firstPage.lines);
@@ -533,6 +596,12 @@ export async function parseInvoicePdfFiles(
       combinedText,
     );
     const declaredDuplicates = extractDeclaredDuplicates(combinedText);
+    const paymentInfo = classifyDanfePaymentCondition(
+      combinedText,
+      issueDate,
+      declaredDuplicates,
+      cfopAudit.isBonificacao,
+    );
 
     return {
       id: `${sourceSlot}-${nfNormalized}-${idx + 1}`,
@@ -544,7 +613,7 @@ export async function parseInvoicePdfFiles(
       nfNormalized,
       accessKey: group.accessKey,
       serie: serieMatch ? serieMatch[1].padStart(3, '0') : '001',
-      issueDate: dateMatch ? dateMatch[1] : 'Não identificada',
+      issueDate,
       customerName: customer.name,
       customerCnpj: formatCnpjOrCpf(customer.cnpjDigits),
       customerCnpjDigits: customer.cnpjDigits,
@@ -554,6 +623,9 @@ export async function parseInvoicePdfFiles(
       operationLabel: cfopAudit.operationLabel,
       cfopValid: cfopAudit.valid,
       isBonificacao: cfopAudit.isBonificacao,
+      paymentCondition: paymentInfo.paymentCondition,
+      paymentConditionLabel: paymentInfo.paymentConditionLabel,
+      paymentTermMatched: paymentInfo.paymentTermMatched,
       requiresCoverageCopy: company === '0301',
       coverageCopyDone: false,
       value,
@@ -1322,9 +1394,11 @@ function drawCoverPages(
         ? 'DIVERGENCIA'
         : rec.isBonificacao
           ? 'OK (Bonif. 5910)'
-          : rec.boletos.length === 1
-            ? `1x ${rec.boletos[0].dueDate}`
-            : `${rec.boletos.length} parcelas`;
+          : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'
+            ? 'Sem Boleto (A Vista/PIX)'
+            : rec.boletos.length === 1
+              ? `1x ${rec.boletos[0].dueDate}`
+              : `${rec.boletos.length} parcelas`;
 
     page.drawText(sanitizePdfText(bolSummary), {
       x: margin + 428,
@@ -1334,7 +1408,7 @@ function drawCoverPages(
       color:
         rec.status === 'divergencia'
           ? rgb(0.86, 0.15, 0.15)
-          : rec.isBonificacao
+          : rec.isBonificacao || (rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix')
             ? rgb(0.39, 0.45, 0.55)
             : rgb(0.02, 0.52, 0.36),
     });

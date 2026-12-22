@@ -88,7 +88,11 @@ export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['statu
   if (record.divergenceReasons.length > 0) {
     return 'divergencia';
   }
-  if (!record.isBonificacao && record.boletos.length === 0) {
+  if (
+    !record.isBonificacao &&
+    record.paymentCondition !== 'avista_pix' &&
+    record.boletos.length === 0
+  ) {
     return 'divergencia';
   }
   if (record.requiresCoverageCopy) {
@@ -107,13 +111,17 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
 
   if (!record.isBonificacao) {
     if (record.boletos.length === 0) {
-      if (record.declaredDuplicates.length === 0) {
-        reasons.push(
-          `CFOP ${record.cfop || 'Venda'} sem boleto vinculado (verificar se pagamento à vista / sem duplicata).`,
-        );
-      } else {
+      if (record.paymentCondition === 'avista_pix') {
+        // Caso 3: Pagamento À Vista / Depósito / PIX — dispensado de boleto bancário (sem divergência)
+      } else if (record.declaredDuplicates.length > 0) {
+        // Caso 1: Possui duplicatas declaradas na fatura, mas o boleto não foi localizado
         reasons.push(
           `Venda (${record.cfop || 'NF'}) com ${record.declaredDuplicates.length} duplicata(s) declarada(s), mas nenhum boleto encontrado no PDF.`,
+        );
+      } else {
+        // Caso 4: Venda sem duplicata e sem identificação à vista/depósito/PIX
+        reasons.push(
+          'Venda sem duplicata e sem condição à vista/depósito identificada — verificar forma de pagamento.',
         );
       }
     } else {
@@ -187,7 +195,7 @@ export function getRecordFilterCategory(record: InvoiceRecord): Exclude<AuditFil
   if (record.requiresCoverageCopy) {
     return 'cobertura';
   }
-  if (record.isBonificacao) {
+  if (record.isBonificacao || (record.boletos.length === 0 && record.paymentCondition === 'avista_pix')) {
     return 'no-boleto';
   }
   if (record.boletos.length > 0) {
@@ -326,7 +334,9 @@ export function computeAuditSummary(
   const count0202 = records.filter((r) => r.company === '0202').length;
   const count0301 = records.filter((r) => r.company === '0301').length;
 
-  const totalBillableNfs = records.filter((r) => !r.isBonificacao).length;
+  const totalBillableNfs = records.filter(
+    (r) => !r.isBonificacao && (r.paymentCondition !== 'avista_pix' || r.boletos.length > 0),
+  ).length;
   const pairedNfsCount = records.filter((r) => !r.isBonificacao && r.boletos.length > 0).length;
   const totalBoletosCount = records.reduce((acc, r) => acc + r.boletos.length, 0);
 

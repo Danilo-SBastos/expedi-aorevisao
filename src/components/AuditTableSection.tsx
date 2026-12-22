@@ -38,7 +38,7 @@ export function AuditTableSection({
   const filterTabs: Array<{ id: AuditFilter; label: string; count: number }> = [
     { id: 'all', label: 'Todas', count: summary.filterCounts.all },
     { id: 'with-boleto', label: 'Com Boleto', count: summary.filterCounts.withBoleto },
-    { id: 'no-boleto', label: 'Sem Boleto / Bonificação', count: summary.filterCounts.noBoleto },
+    { id: 'no-boleto', label: 'Sem Boleto (À Vista / Bonif.)', count: summary.filterCounts.noBoleto },
     { id: 'cobertura', label: 'Cobertura 0301', count: summary.filterCounts.cobertura },
     { id: 'divergencia', label: 'Divergências', count: summary.filterCounts.divergencia },
   ];
@@ -280,10 +280,16 @@ export function AuditTableSection({
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-label text-[12px] font-semibold whitespace-nowrap ${
                               rec.isBonificacao
                                 ? 'bg-surface-subtle text-on-surface-muted'
-                                : 'bg-error-container text-on-error-container'
+                                : rec.paymentCondition === 'avista_pix'
+                                  ? 'bg-primary-container/65 text-on-primary-container border border-primary/20'
+                                  : 'bg-error-container text-on-error-container'
                             }`}
                           >
-                            {rec.isBonificacao ? 'Sem Boleto (Bonificação)' : 'Sem Boleto (Pendente)'}
+                            {rec.isBonificacao
+                              ? 'Sem Boleto (Bonificação)'
+                              : rec.paymentCondition === 'avista_pix'
+                                ? 'Sem Boleto (À Vista / Depósito / PIX)'
+                                : 'Sem Boleto (Pendente)'}
                           </span>
                         ) : rec.boletos.length === 1 ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-[12px] font-semibold tabular-nums whitespace-nowrap">
@@ -331,7 +337,13 @@ export function AuditTableSection({
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-[12px] font-semibold whitespace-nowrap"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>{rec.isBonificacao ? 'OK (Bonificação)' : 'OK'}</span>
+                            <span>
+                              {rec.isBonificacao
+                                ? 'OK (Bonificação)'
+                                : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'
+                                  ? 'OK (À Vista / PIX)'
+                                  : 'OK'}
+                            </span>
                           </span>
                         )}
                       </td>

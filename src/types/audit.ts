@@ -6,6 +6,8 @@ export type AuditFilter = 'all' | 'with-boleto' | 'no-boleto' | 'cobertura' | 'd
 
 export type InvoiceStatus = 'ok' | 'cobertura' | 'divergencia';
 
+export type PaymentCondition = 'boleto' | 'bonificacao' | 'avista_pix' | 'indefinido';
+
 export const COMPANY_CONFIG: Record<
   CompanyCode,
   {
@@ -95,6 +97,9 @@ export interface InvoiceRecord {
   operationLabel: string;
   cfopValid: boolean;
   isBonificacao: boolean;
+  paymentCondition: PaymentCondition;
+  paymentConditionLabel: string;
+  paymentTermMatched?: string;
   requiresCoverageCopy: boolean;
   coverageCopyDone?: boolean;
   value: number;
