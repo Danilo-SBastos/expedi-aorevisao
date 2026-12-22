@@ -212,25 +212,6 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
   }
 }
 
-export function getRecordFilterCategory(record: InvoiceRecord): Exclude<AuditFilter, 'all'> {
-  if (record.status === 'divergencia') {
-    return 'divergencia';
-  }
-  if (isCoverageRecord(record)) {
-    return 'cobertura';
-  }
-  if (
-    record.isBonificacao ||
-    (record.boletos.length === 0 && record.paymentCondition === 'avista_pix')
-  ) {
-    return 'no-boleto';
-  }
-  if (record.boletos.length > 0) {
-    return 'with-boleto';
-  }
-  return 'no-boleto';
-}
-
 function extractNfTokensFromBoletoRawText(
   rawText: string,
 ): Array<{ raw: string; nfBase: string; installmentNumber?: number }> {

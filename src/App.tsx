@@ -27,6 +27,7 @@ import {
   inspectUploadedPdfFile,
   parseBoletosPdf,
   parseInvoicePdfFiles,
+  revokeAllDownloadUrls,
 } from './utils/pdfProcessor';
 
 type ToastKind = 'success' | 'error' | 'info';
@@ -83,6 +84,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      revokeAllDownloadUrls();
     };
   }, []);
 
@@ -110,15 +112,14 @@ export default function App() {
     (filesBySlot.nf0202.length > 0 || filesBySlot.nf0301.length > 0) &&
     filesBySlot.boletos.length > 0;
 
-  function resetAuditResults() {
-    if (hasProcessed) {
-      setHasProcessed(false);
-      setRecords([]);
-      setUnmatchedBoletos([]);
-      setSelectedRecordId(null);
-      setRawTextRecordId(null);
-    }
-  }
+  const resetAuditResults = useCallback(() => {
+    revokeAllDownloadUrls();
+    setHasProcessed(false);
+    setRecords([]);
+    setUnmatchedBoletos([]);
+    setSelectedRecordId(null);
+    setRawTextRecordId(null);
+  }, []);
 
   async function handleSlotFilesAdded(slot: FileSlotKey, selectedFiles: File[]) {
     const existingFiles = filesBySlot[slot];
@@ -221,26 +222,33 @@ export default function App() {
     showToast('info', `Lista de ${SLOT_LABEL[slot]} limpa.`);
   }
 
-  function handleClearLoad() {
+  const handleClearLoad = useCallback(() => {
+    revokeAllDownloadUrls();
     setFilesBySlot(EMPTY_FILES_BY_SLOT);
     setRecords([]);
     setUnmatchedBoletos([]);
     setHasProcessed(false);
     setSelectedRecordId(null);
     setRawTextRecordId(null);
+    setHighlightedRowId(null);
     setActiveFilter('all');
     setSearchQuery('');
-    showToast('info', 'Carga limpa. Aguardando novos PDFs da rota.');
-  }
+    showToast('info', 'Carga limpa. Memória liberada e aguardando novos PDFs da rota.');
+  }, [showToast]);
 
   async function handleProcessLoad() {
     if (!canProcess) return;
+    revokeAllDownloadUrls();
+    setRecords([]);
+    setUnmatchedBoletos([]);
+    setSelectedRecordId(null);
+    setRawTextRecordId(null);
     setIsProcessing(true);
 
     try {
       const [parsed0202, parsed0301, parsedBoletosPerFile] = await Promise.all([
-        parseInvoicePdfFiles(filesBySlot.nf0202, '0202', 'nf0202'),
-        parseInvoicePdfFiles(filesBySlot.nf0301, '0301', 'nf0301'),
+        parseInvoicePdfFiles(filesBySlot.nf0202, 'nf0202'),
+        parseInvoicePdfFiles(filesBySlot.nf0301, 'nf0301'),
         Promise.all(
           filesBySlot.boletos.map((bf) => parseBoletosPdf(bf.rawBytes, bf.id, bf.fileName)),
         ),
@@ -280,7 +288,15 @@ export default function App() {
     }
   }
 
-  function handleLocateRecord(record: InvoiceRecord) {
+  const handleSelectRecord = useCallback((rec: InvoiceRecord) => {
+    setSelectedRecordId(rec.id);
+  }, []);
+
+  const handleViewRawText = useCallback((rec: InvoiceRecord) => {
+    setRawTextRecordId(rec.id);
+  }, []);
+
+  const handleLocateRecord = useCallback((record: InvoiceRecord) => {
     setActiveFilter('all');
     setSearchQuery('');
     setHighlightedRowId(record.id);
@@ -293,7 +309,7 @@ export default function App() {
     window.setTimeout(() => {
       setHighlightedRowId((prev) => (prev === record.id ? null : prev));
     }, 1800);
-  }
+  }, []);
 
   function handleMoveOrder(recordId: string, direction: 'up' | 'down') {
     setRecords((prev) => {
@@ -452,8 +468,8 @@ export default function App() {
               highlightedRowId={highlightedRowId}
               onFilterChange={setActiveFilter}
               onSearchChange={setSearchQuery}
-              onSelectRecord={(rec) => setSelectedRecordId(rec.id)}
-              onViewRawText={(rec) => setRawTextRecordId(rec.id)}
+              onSelectRecord={handleSelectRecord}
+              onViewRawText={handleViewRawText}
             />
           </>
         )}

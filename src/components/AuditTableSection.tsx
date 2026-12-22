@@ -1,3 +1,4 @@
+import { memo, useMemo } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,7 +24,7 @@ interface AuditTableSectionProps {
   onViewRawText: (record: InvoiceRecord) => void;
 }
 
-export function AuditTableSection({
+export const AuditTableSection = memo(function AuditTableSection({
   totalRecordsCount,
   filteredRecords,
   summary,
@@ -35,13 +36,16 @@ export function AuditTableSection({
   onSelectRecord,
   onViewRawText,
 }: AuditTableSectionProps) {
-  const filterTabs: Array<{ id: AuditFilter; label: string; count: number }> = [
-    { id: 'all', label: 'Todas', count: summary.filterCounts.all },
-    { id: 'with-boleto', label: 'Com Boleto', count: summary.filterCounts.withBoleto },
-    { id: 'no-boleto', label: 'Sem Boleto (À Vista / Bonif.)', count: summary.filterCounts.noBoleto },
-    { id: 'cobertura', label: 'Cobertura 0301', count: summary.filterCounts.cobertura },
-    { id: 'divergencia', label: 'Divergências', count: summary.filterCounts.divergencia },
-  ];
+  const filterTabs = useMemo<Array<{ id: AuditFilter; label: string; count: number }>>(
+    () => [
+      { id: 'all', label: 'Todas', count: summary.filterCounts.all },
+      { id: 'with-boleto', label: 'Com Boleto', count: summary.filterCounts.withBoleto },
+      { id: 'no-boleto', label: 'Sem Boleto (À Vista / Bonif.)', count: summary.filterCounts.noBoleto },
+      { id: 'cobertura', label: 'Cobertura 0301', count: summary.filterCounts.cobertura },
+      { id: 'divergencia', label: 'Divergências', count: summary.filterCounts.divergencia },
+    ],
+    [summary.filterCounts],
+  );
 
   return (
     <section aria-labelledby="step-3-heading" className="flex flex-col gap-4">
@@ -379,4 +383,4 @@ export function AuditTableSection({
       </div>
     </section>
   );
-}
+});

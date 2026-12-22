@@ -61,71 +61,75 @@ function truncateText(text: string, maxLen: number): string {
   return `${text.slice(0, maxLen - 3)}...`;
 }
 
-export async function getPdfPageCount(buffer: ArrayBuffer): Promise<number> {
-  const copy = buffer.slice(0);
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(copy) });
-  const pdf = await loadingTask.promise;
-  return pdf.numPages;
-}
-
 async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<ExtractedPdfPage[]> {
+  // Slice so pdfjs-dist worker transfer never detaches the retained source ArrayBuffer used for export
   const copy = buffer.slice(0);
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(copy) });
   const pdf = await loadingTask.promise;
-  const pages: ExtractedPdfPage[] = [];
 
-  for (let i = 1; i <= pdf.numPages; i += 1) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
+  try {
+    const pages: ExtractedPdfPage[] = [];
 
-    const chunks: PositionedChunk[] = [];
-    for (const item of content.items) {
-      if ('str' in item && item.str.trim().length > 0) {
-        const transform = item.transform as number[];
-        chunks.push({
-          str: item.str.trim(),
-          x: transform[4] ?? 0,
-          y: transform[5] ?? 0,
+    for (let i = 1; i <= pdf.numPages; i += 1) {
+      const page = await pdf.getPage(i);
+      try {
+        const content = await page.getTextContent();
+
+        const chunks: PositionedChunk[] = [];
+        for (const item of content.items) {
+          if ('str' in item && item.str.trim().length > 0) {
+            const transform = item.transform as number[];
+            chunks.push({
+              str: item.str.trim(),
+              x: transform[4] ?? 0,
+              y: transform[5] ?? 0,
+            });
+          }
+        }
+
+        // Group chunks into horizontal lines (Y within 3pt)
+        chunks.sort((a, b) => {
+          if (Math.abs(b.y - a.y) > 3) return b.y - a.y;
+          return a.x - b.x;
         });
+
+        const lineGroups: PositionedChunk[][] = [];
+        for (const chunk of chunks) {
+          const lastGroup = lineGroups[lineGroups.length - 1];
+          if (!lastGroup || Math.abs(lastGroup[0].y - chunk.y) > 3) {
+            lineGroups.push([chunk]);
+          } else {
+            lastGroup.push(chunk);
+          }
+        }
+
+        const lines = lineGroups.map((group) => {
+          group.sort((a, b) => a.x - b.x);
+          return group
+            .map((c) => c.str)
+            .filter(Boolean)
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        });
+
+        pages.push({
+          pageIndex: i - 1,
+          pageNumber: i,
+          lines,
+          text: lines.join('\n'),
+          chunks,
+        });
+      } finally {
+        page.cleanup();
       }
     }
 
-    // Group chunks into horizontal lines (Y within 3pt)
-    chunks.sort((a, b) => {
-      if (Math.abs(b.y - a.y) > 3) return b.y - a.y;
-      return a.x - b.x;
-    });
-
-    const lineGroups: PositionedChunk[][] = [];
-    for (const chunk of chunks) {
-      const lastGroup = lineGroups[lineGroups.length - 1];
-      if (!lastGroup || Math.abs(lastGroup[0].y - chunk.y) > 3) {
-        lineGroups.push([chunk]);
-      } else {
-        lastGroup.push(chunk);
-      }
-    }
-
-    const lines = lineGroups.map((group) => {
-      group.sort((a, b) => a.x - b.x);
-      return group
-        .map((c) => c.str)
-        .filter(Boolean)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    });
-
-    pages.push({
-      pageIndex: i - 1,
-      pageNumber: i,
-      lines,
-      text: lines.join('\n'),
-      chunks,
-    });
+    return pages;
+  } finally {
+    await pdf.cleanup();
+    await loadingTask.destroy();
   }
-
-  return pages;
 }
 
 function extractAllCnpjs(text: string): string[] {
@@ -264,22 +268,6 @@ function extractFolhaInfo(text: string): { current: number; total: number } | un
     current: Number(match[1]),
     total: Number(match[2]),
   };
-}
-
-function findLineValueAfterLabel(lines: string[], labelRegex: RegExp): string | undefined {
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (labelRegex.test(line)) {
-      const after = line.replace(labelRegex, '').replace(/^[:.\s-]+/, '').trim();
-      if (after.length > 0 && !/^(CNPJ|CPF|DATA|INSCRI|CEP|FONE)/i.test(after)) {
-        return after;
-      }
-      if (i + 1 < lines.length) {
-        return lines[i + 1].trim();
-      }
-    }
-  }
-  return undefined;
 }
 
 function extractNaturezaOperacao(lines: string[]): string {
@@ -606,7 +594,6 @@ function classifyDanfePaymentCondition(
 
 export async function parseInvoicePdfFiles(
   files: UploadedPdfFile[],
-  _slotCompany: CompanyCode,
   sourceSlot: FileSlotKey,
 ): Promise<InvoiceRecord[]> {
   if (files.length === 0) return [];
@@ -1522,16 +1509,40 @@ function drawCoverPages(
   });
 }
 
+const activeObjectUrls = new Set<string>();
+const activeRevokeTimers = new Set<number>();
+
+export function revokeAllDownloadUrls(): void {
+  for (const timerId of activeRevokeTimers) {
+    window.clearTimeout(timerId);
+  }
+  activeRevokeTimers.clear();
+
+  for (const url of activeObjectUrls) {
+    URL.revokeObjectURL(url);
+  }
+  activeObjectUrls.clear();
+}
+
 function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {
-  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
+  activeObjectUrls.add(url);
+
   const link = document.createElement('a');
   link.href = url;
   link.download = fileName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  const timerId = window.setTimeout(() => {
+    activeRevokeTimers.delete(timerId);
+    if (activeObjectUrls.delete(url)) {
+      URL.revokeObjectURL(url);
+    }
+  }, 4000);
+  activeRevokeTimers.add(timerId);
 }
 
 export async function exportReorderedBoletosPdf(
@@ -1541,29 +1552,33 @@ export async function exportReorderedBoletosPdf(
   const outDoc = await PDFDocument.create();
   const loadedBoletoDocs = new Map<string, PDFDocument>();
 
-  for (const bf of boletoFiles) {
-    loadedBoletoDocs.set(
-      bf.id,
-      await PDFDocument.load(bf.rawBytes.slice(0), { ignoreEncryption: true }),
-    );
-  }
+  try {
+    for (const bf of boletoFiles) {
+      loadedBoletoDocs.set(
+        bf.id,
+        await PDFDocument.load(new Uint8Array(bf.rawBytes), { ignoreEncryption: true }),
+      );
+    }
 
-  for (const rec of records) {
-    for (const bol of rec.boletos) {
-      const srcDoc = loadedBoletoDocs.get(bol.sourceFileId);
-      if (srcDoc) {
-        const [copied] = await outDoc.copyPages(srcDoc, [bol.sourcePageIndex]);
-        outDoc.addPage(copied);
+    for (const rec of records) {
+      for (const bol of rec.boletos) {
+        const srcDoc = loadedBoletoDocs.get(bol.sourceFileId);
+        if (srcDoc) {
+          const [copied] = await outDoc.copyPages(srcDoc, [bol.sourcePageIndex]);
+          outDoc.addPage(copied);
+        }
       }
     }
-  }
 
-  if (outDoc.getPageCount() === 0) {
-    throw new Error('Nenhum boleto vinculado encontrado para exportação.');
-  }
+    if (outDoc.getPageCount() === 0) {
+      throw new Error('Nenhum boleto vinculado encontrado para exportação.');
+    }
 
-  const bytes = await outDoc.save();
-  triggerPdfDownload(bytes, 'boletos_reordenados_rota.pdf');
+    const bytes = await outDoc.save();
+    triggerPdfDownload(bytes, 'boletos_reordenados_rota.pdf');
+  } finally {
+    loadedBoletoDocs.clear();
+  }
 }
 
 export async function exportFinalInterleavedPdf(
@@ -1582,32 +1597,36 @@ export async function exportFinalInterleavedPdf(
   // Load every uploaded NF and Boleto PDF into a single lookup Map by fileId
   // Strictly used for binary page cloning via pdfDoc.copyPages (preserving 100% original layout)
   const loadedSourceDocs = new Map<string, PDFDocument>();
-  for (const file of allUploadedFiles) {
-    loadedSourceDocs.set(
-      file.id,
-      await PDFDocument.load(file.rawBytes.slice(0), { ignoreEncryption: true }),
-    );
-  }
+  try {
+    for (const file of allUploadedFiles) {
+      loadedSourceDocs.set(
+        file.id,
+        await PDFDocument.load(new Uint8Array(file.rawBytes), { ignoreEncryption: true }),
+      );
+    }
 
-  // Interleave in exact route order: binary-clone each NF page -> binary-clone each paired Boleto page
-  for (const rec of records) {
-    for (const sp of rec.sourcePages) {
-      const nfDoc = loadedSourceDocs.get(sp.fileId);
-      if (nfDoc) {
-        const [copiedNfPage] = await outDoc.copyPages(nfDoc, [sp.pageIndex]);
-        outDoc.addPage(copiedNfPage);
+    // Interleave in exact route order: binary-clone each NF page -> binary-clone each paired Boleto page
+    for (const rec of records) {
+      for (const sp of rec.sourcePages) {
+        const nfDoc = loadedSourceDocs.get(sp.fileId);
+        if (nfDoc) {
+          const [copiedNfPage] = await outDoc.copyPages(nfDoc, [sp.pageIndex]);
+          outDoc.addPage(copiedNfPage);
+        }
+      }
+
+      for (const bol of rec.boletos) {
+        const bolDoc = loadedSourceDocs.get(bol.sourceFileId);
+        if (bolDoc) {
+          const [copiedBol] = await outDoc.copyPages(bolDoc, [bol.sourcePageIndex]);
+          outDoc.addPage(copiedBol);
+        }
       }
     }
 
-    for (const bol of rec.boletos) {
-      const bolDoc = loadedSourceDocs.get(bol.sourceFileId);
-      if (bolDoc) {
-        const [copiedBol] = await outDoc.copyPages(bolDoc, [bol.sourcePageIndex]);
-        outDoc.addPage(copiedBol);
-      }
-    }
+    const bytes = await outDoc.save();
+    triggerPdfDownload(bytes, 'carga_intercalada_impressao.pdf');
+  } finally {
+    loadedSourceDocs.clear();
   }
-
-  const bytes = await outDoc.save();
-  triggerPdfDownload(bytes, 'carga_intercalada_impressao.pdf');
 }
