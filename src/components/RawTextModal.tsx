@@ -36,7 +36,7 @@ export function RawTextModal({ record, onClose }: RawTextModalProps) {
       ? record.boletos
           .map(
             (b) =>
-              `===== BOLETO ${b.installmentLabel} (Pág. ${b.sourcePageIndex + 1} do PDF de Boletos) =====\n${b.rawText}`,
+              `===== BOLETO ${b.installmentLabel} (${b.sourceFileName} — Pág. ${b.sourcePageIndex + 1}) =====\n${b.rawText}`,
           )
           .join('\n\n')
       : 'Nenhum boleto vinculado a esta Nota Fiscal.';

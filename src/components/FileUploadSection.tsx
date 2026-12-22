@@ -6,24 +6,34 @@ import {
   FileText,
   HelpCircle,
   Loader2,
+  Plus,
   ReceiptText,
   Upload,
   X,
 } from 'lucide-react';
-import { COMPANY_CONFIG, type FileSlotKey, type UploadedSlotFile } from '../types/audit';
+import {
+  COMPANY_CONFIG,
+  type FileSlotKey,
+  type UploadedBoletoFile,
+  type UploadedSlotFile,
+} from '../types/audit';
 import { formatCountLabel, formatFileSize } from '../utils/formatters';
 
 interface FileUploadSectionProps {
-  files: Partial<Record<FileSlotKey, UploadedSlotFile>>;
+  nfFiles: Partial<Record<'nf0202' | 'nf0301', UploadedSlotFile>>;
+  boletoFiles: UploadedBoletoFile[];
   isProcessing: boolean;
   canProcess: boolean;
-  onFileSelected: (slot: FileSlotKey, file: File) => void;
-  onRemoveSlot: (slot: FileSlotKey) => void;
+  onNfFileSelected: (slot: 'nf0202' | 'nf0301', file: File) => void;
+  onRemoveNfSlot: (slot: 'nf0202' | 'nf0301') => void;
+  onBoletoFilesAdded: (files: File[]) => void;
+  onRemoveBoletoFile: (fileId: string) => void;
+  onClearBoletoFiles: () => void;
   onProcessLoad: () => void;
 }
 
-interface SlotConfig {
-  key: FileSlotKey;
+interface NfSlotConfig {
+  key: 'nf0202' | 'nf0301';
   title: string;
   description: string;
   badgeText: string;
@@ -32,10 +42,9 @@ interface SlotConfig {
   iconText: string;
   badgeBg: string;
   badgeTextClass: string;
-  icon: 'nf0202' | 'nf0301' | 'boletos';
 }
 
-const SLOTS: SlotConfig[] = [
+const NF_SLOTS: NfSlotConfig[] = [
   {
     key: 'nf0202',
     title: 'Notas Fiscais — Empresa 0202',
@@ -46,7 +55,6 @@ const SLOTS: SlotConfig[] = [
     iconText: 'text-on-primary-container',
     badgeBg: 'bg-primary-container',
     badgeTextClass: 'text-on-primary-container',
-    icon: 'nf0202',
   },
   {
     key: 'nf0301',
@@ -58,38 +66,30 @@ const SLOTS: SlotConfig[] = [
     iconText: 'text-on-warning-container',
     badgeBg: 'bg-surface-subtle',
     badgeTextClass: 'text-on-surface-muted',
-    icon: 'nf0301',
-  },
-  {
-    key: 'boletos',
-    title: 'Boletos Consolidados',
-    description: 'PDF único dos boletos emitidos • Ordenação automática por vencimento',
-    badgeText: 'Obrigatório',
-    required: true,
-    iconBg: 'bg-primary-container',
-    iconText: 'text-on-primary-container',
-    badgeBg: 'bg-primary-container',
-    badgeTextClass: 'text-on-primary-container',
-    icon: 'boletos',
   },
 ];
 
 export function FileUploadSection({
-  files,
+  nfFiles,
+  boletoFiles,
   isProcessing,
   canProcess,
-  onFileSelected,
-  onRemoveSlot,
+  onNfFileSelected,
+  onRemoveNfSlot,
+  onBoletoFilesAdded,
+  onRemoveBoletoFile,
+  onClearBoletoFiles,
   onProcessLoad,
 }: FileUploadSectionProps) {
   const [draggingSlot, setDraggingSlot] = useState<FileSlotKey | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const helpContainerRef = useRef<HTMLDivElement>(null);
-  const inputRefs = useRef<Record<FileSlotKey, HTMLInputElement | null>>({
+
+  const nfInputRefs = useRef<Record<'nf0202' | 'nf0301', HTMLInputElement | null>>({
     nf0202: null,
     nf0301: null,
-    boletos: null,
   });
+  const boletosInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!helpOpen) return;
@@ -109,20 +109,27 @@ export function FileUploadSection({
     };
   }, [helpOpen]);
 
-  function handleDrop(event: DragEvent<HTMLElement>, slot: FileSlotKey) {
+  function handleNfDrop(event: DragEvent<HTMLElement>, slot: 'nf0202' | 'nf0301') {
     event.preventDefault();
     setDraggingSlot(null);
-    const file = event.dataTransfer.files?.[0];
-    if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
-      onFileSelected(slot, file);
+    const file = Array.from(event.dataTransfer.files).find(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+    );
+    if (file) onNfFileSelected(slot, file);
+  }
+
+  function handleBoletosDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    setDraggingSlot(null);
+    const pdfs = Array.from(event.dataTransfer.files).filter(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+    );
+    if (pdfs.length > 0) {
+      onBoletoFilesAdded(pdfs);
     }
   }
 
-  function renderIcon(iconType: SlotConfig['icon']) {
-    if (iconType === 'nf0202') return <FileText className="w-5 h-5" aria-hidden="true" />;
-    if (iconType === 'nf0301') return <Copy className="w-5 h-5" aria-hidden="true" />;
-    return <ReceiptText className="w-5 h-5" aria-hidden="true" />;
-  }
+  const totalBoletoPages = boletoFiles.reduce((acc, f) => acc + f.pageCount, 0);
 
   return (
     <section aria-labelledby="step-1-heading" className="flex flex-col gap-4">
@@ -137,8 +144,9 @@ export function FileUploadSection({
 
       {/* 3-Column Dropzone Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-        {SLOTS.map((slot) => {
-          const uploaded = files[slot.key];
+        {/* Cards 1 & 2: Notas Fiscais 0202 and 0301 */}
+        {NF_SLOTS.map((slot) => {
+          const uploaded = nfFiles[slot.key];
           const isDragging = draggingSlot === slot.key;
 
           return (
@@ -149,7 +157,7 @@ export function FileUploadSection({
                 setDraggingSlot(slot.key);
               }}
               onDragLeave={() => setDraggingSlot(null)}
-              onDrop={(e) => handleDrop(e, slot.key)}
+              onDrop={(e) => handleNfDrop(e, slot.key)}
               className={`bg-surface-card border rounded-xl p-5 flex flex-col justify-between gap-4 h-full transition-colors duration-150 ${
                 isDragging
                   ? 'border-primary bg-primary-container/40 ring-2 ring-primary/20'
@@ -160,7 +168,7 @@ export function FileUploadSection({
             >
               <input
                 ref={(el) => {
-                  inputRefs.current[slot.key] = el;
+                  nfInputRefs.current[slot.key] = el;
                 }}
                 type="file"
                 accept="application/pdf,.pdf"
@@ -168,7 +176,7 @@ export function FileUploadSection({
                 aria-label={`Selecionar PDF para ${slot.title}`}
                 onChange={(e) => {
                   const selected = e.target.files?.[0];
-                  if (selected) onFileSelected(slot.key, selected);
+                  if (selected) onNfFileSelected(slot.key, selected);
                   e.target.value = '';
                 }}
               />
@@ -178,7 +186,11 @@ export function FileUploadSection({
                   <div
                     className={`w-10 h-10 rounded-lg ${slot.iconBg} ${slot.iconText} flex items-center justify-center shrink-0`}
                   >
-                    {renderIcon(slot.icon)}
+                    {slot.key === 'nf0202' ? (
+                      <FileText className="w-5 h-5" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-5 h-5" aria-hidden="true" />
+                    )}
                   </div>
                   <div className="flex flex-col gap-1 min-w-0">
                     <h3 className="font-title text-[15px] leading-5 font-semibold text-on-surface text-balance">
@@ -212,7 +224,7 @@ export function FileUploadSection({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => onRemoveSlot(slot.key)}
+                        onClick={() => onRemoveNfSlot(slot.key)}
                         aria-label={`Remover ${uploaded.fileName}`}
                         className="p-1 rounded text-on-surface-muted hover:text-error hover:bg-error-container transition-colors cursor-pointer"
                       >
@@ -220,7 +232,7 @@ export function FileUploadSection({
                       </button>
                       <button
                         type="button"
-                        onClick={() => inputRefs.current[slot.key]?.click()}
+                        onClick={() => nfInputRefs.current[slot.key]?.click()}
                         className="font-label text-[12px] leading-4 font-semibold text-primary hover:underline cursor-pointer whitespace-nowrap"
                       >
                         Trocar
@@ -230,7 +242,7 @@ export function FileUploadSection({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => inputRefs.current[slot.key]?.click()}
+                    onClick={() => nfInputRefs.current[slot.key]?.click()}
                     className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-surface-subtle text-on-surface-muted hover:text-primary hover:bg-primary-container font-label text-[12px] font-semibold transition-colors cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -241,6 +253,130 @@ export function FileUploadSection({
             </article>
           );
         })}
+
+        {/* Card 3: Boletos da Carga (Multi-PDF Drag & Drop + Cumulative Selection) */}
+        <article
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDraggingSlot('boletos');
+          }}
+          onDragLeave={() => setDraggingSlot(null)}
+          onDrop={handleBoletosDrop}
+          className={`bg-surface-card border rounded-xl p-5 flex flex-col justify-between gap-3 h-full transition-colors duration-150 ${
+            draggingSlot === 'boletos'
+              ? 'border-primary bg-primary-container/40 ring-2 ring-primary/20'
+              : boletoFiles.length > 0
+                ? 'border-outline hover:border-primary/70'
+                : 'border-dashed border-outline-strong hover:border-primary'
+          }`}
+        >
+          <input
+            ref={boletosInputRef}
+            type="file"
+            multiple
+            accept="application/pdf,.pdf"
+            className="sr-only"
+            aria-label="Selecionar um ou mais PDFs de Boletos da Carga"
+            onChange={(e) => {
+              const selected = Array.from(e.target.files ?? []).filter(
+                (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+              );
+              if (selected.length > 0) onBoletoFilesAdded(selected);
+              e.target.value = '';
+            }}
+          />
+
+          <div className="flex flex-col gap-3">
+            <header className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                  <ReceiptText className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-1 min-w-0">
+                  <h3 className="font-title text-[15px] leading-5 font-semibold text-on-surface">
+                    Boletos da Carga
+                  </h3>
+                  <p className="font-body text-[13px] leading-[18px] text-on-surface-muted">
+                    Aceita 1 ou vários PDFs simultâneos • Ordenação automática por vencimento
+                  </p>
+                </div>
+              </div>
+              <span className="font-label text-[12px] leading-[14px] font-semibold px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap bg-primary-container text-on-primary-container">
+                Obrigatório
+              </span>
+            </header>
+
+            {boletoFiles.length > 0 && (
+              <ul
+                aria-label="Lista de arquivos PDF de boletos carregados"
+                className="max-h-24 overflow-y-auto flex flex-col gap-1 pr-1"
+              >
+                {boletoFiles.map((bf) => (
+                  <li
+                    key={bf.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-surface-subtle text-[12px] font-body text-on-surface"
+                  >
+                    <span className="truncate min-w-0" title={bf.fileName}>
+                      {bf.fileName}{' '}
+                      <span className="text-on-surface-muted tabular-nums">
+                        ({formatCountLabel(bf.pageCount, 'pág.', 'págs.')})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveBoletoFile(bf.id)}
+                      aria-label={`Remover ${bf.fileName}`}
+                      className="text-on-surface-muted hover:text-error shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <footer className="flex items-center justify-between gap-2 pt-3 border-t border-outline">
+            {boletoFiles.length > 0 ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-[12px] leading-4 font-semibold min-w-0">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums truncate">
+                    {formatCountLabel(boletoFiles.length, 'arquivo PDF', 'arquivos PDF')} •{' '}
+                    {formatCountLabel(totalBoletoPages, 'página de boleto', 'páginas de boletos')}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onClearBoletoFiles}
+                    aria-label="Limpar todos os PDFs de boletos"
+                    className="p-1 rounded text-on-surface-muted hover:text-error hover:bg-error-container transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => boletosInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 font-label text-[12px] leading-4 font-semibold text-primary hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Adicionar</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => boletosInputRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-surface-subtle text-on-surface-muted hover:text-primary hover:bg-primary-container font-label text-[12px] font-semibold transition-colors cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Selecionar ou arrastar 1 ou vários PDFs</span>
+              </button>
+            )}
+          </footer>
+        </article>
       </div>
 
       {/* Centered Primary CTA + Helper Tooltip */}
@@ -288,7 +424,9 @@ export function FileUploadSection({
                   Fluxo rápido da expedição:
                 </p>
                 <ol className="list-decimal list-inside flex flex-col gap-1.5 font-body text-[13px] leading-[18px] text-header-navy-muted">
-                  <li>Anexe os PDFs das NFs (0202 e opcional 0301) e o PDF único de Boletos.</li>
+                  <li>
+                    Anexe os PDFs das NFs (0202 e opcional 0301) e um ou vários PDFs de Boletos.
+                  </li>
                   <li>Clique em Processar para parear automaticamente na ordem da rota.</li>
                   <li>Confira os alertas de cobertura/divergência e baixe o PDF final intercalado.</li>
                 </ol>

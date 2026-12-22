@@ -9,6 +9,7 @@ import {
   type DeclaredDuplicate,
   type FileSlotKey,
   type InvoiceRecord,
+  type UploadedBoletoFile,
 } from '../types/audit';
 import { validateCfopAndNatureza } from './auditEngine';
 import {
@@ -547,7 +548,11 @@ function parseDocumentNumberToBaseNf(docRaw: string): {
   };
 }
 
-export async function parseBoletosPdf(buffer: ArrayBuffer): Promise<BoletoItem[]> {
+export async function parseBoletosPdf(
+  buffer: ArrayBuffer,
+  sourceFileId: string,
+  sourceFileName: string,
+): Promise<BoletoItem[]> {
   const pages = await extractPagesStructuredText(buffer);
 
   return pages.map((page) => {
@@ -652,7 +657,7 @@ export async function parseBoletosPdf(buffer: ArrayBuffer): Promise<BoletoItem[]
     const parcelExplicit = fullPage.match(/Parc(?:ela)?\s*[:.]?\s*(\d{1,2}\s*\/\s*\d{1,2})/i);
 
     return {
-      id: `bol-p${page.pageNumber}-${Date.now()}`,
+      id: `bol-${sourceFileId}-p${page.pageNumber}`,
       installmentLabel: parcelExplicit
         ? parcelExplicit[1].replace(/\s+/g, '')
         : parsedDoc.installmentHint
@@ -671,6 +676,8 @@ export async function parseBoletosPdf(buffer: ArrayBuffer): Promise<BoletoItem[]
       amount,
       nossoNumero: nossoNumMatch?.[1],
       linhaDigitavel: linhaMatch?.[1],
+      sourceFileId,
+      sourceFileName,
       sourcePageIndex: page.pageIndex,
       sourcePdfId: 'boletos',
       rawText: page.text,
@@ -1128,17 +1135,25 @@ function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {
 
 export async function exportReorderedBoletosPdf(
   records: InvoiceRecord[],
-  boletosSourceBytes: ArrayBuffer,
+  boletoFiles: UploadedBoletoFile[],
 ): Promise<void> {
   const outDoc = await PDFDocument.create();
-  const srcBoletosDoc = await PDFDocument.load(boletosSourceBytes.slice(0), {
-    ignoreEncryption: true,
-  });
+  const loadedBoletoDocs = new Map<string, PDFDocument>();
+
+  for (const bf of boletoFiles) {
+    loadedBoletoDocs.set(
+      bf.id,
+      await PDFDocument.load(bf.rawBytes.slice(0), { ignoreEncryption: true }),
+    );
+  }
 
   for (const rec of records) {
     for (const bol of rec.boletos) {
-      const [copied] = await outDoc.copyPages(srcBoletosDoc, [bol.sourcePageIndex]);
-      outDoc.addPage(copied);
+      const srcDoc = loadedBoletoDocs.get(bol.sourceFileId);
+      if (srcDoc) {
+        const [copied] = await outDoc.copyPages(srcDoc, [bol.sourcePageIndex]);
+        outDoc.addPage(copied);
+      }
     }
   }
 
@@ -1153,7 +1168,8 @@ export async function exportReorderedBoletosPdf(
 export async function exportFinalInterleavedPdf(
   records: InvoiceRecord[],
   summary: AuditSummary,
-  sources: Partial<Record<FileSlotKey, ArrayBuffer>>,
+  nfSources: Partial<Record<'nf0202' | 'nf0301', ArrayBuffer>>,
+  boletoFiles: UploadedBoletoFile[],
 ): Promise<void> {
   const outDoc = await PDFDocument.create();
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
@@ -1163,20 +1179,29 @@ export async function exportFinalInterleavedPdf(
   // Page 1: Executive Audit Cover Sheet
   drawCoverPages(outDoc, fontRegular, fontBold, fontMono, records, summary);
 
-  // Load original source PDFs strictly for binary page cloning via copyPages
-  const loadedDocs: Partial<Record<FileSlotKey, PDFDocument>> = {};
-  for (const key of ['nf0202', 'nf0301', 'boletos'] as FileSlotKey[]) {
-    const bytes = sources[key];
+  // Load original NF source PDFs strictly for binary page cloning via copyPages
+  const loadedNfDocs: Partial<Record<FileSlotKey, PDFDocument>> = {};
+  for (const key of ['nf0202', 'nf0301'] as const) {
+    const bytes = nfSources[key];
     if (bytes) {
-      loadedDocs[key] = await PDFDocument.load(bytes.slice(0), {
+      loadedNfDocs[key] = await PDFDocument.load(bytes.slice(0), {
         ignoreEncryption: true,
       });
     }
   }
 
+  // Load every uploaded Boleto PDF into a lookup Map by sourceFileId
+  const loadedBoletoDocs = new Map<string, PDFDocument>();
+  for (const bf of boletoFiles) {
+    loadedBoletoDocs.set(
+      bf.id,
+      await PDFDocument.load(bf.rawBytes.slice(0), { ignoreEncryption: true }),
+    );
+  }
+
   // Interleave in exact route order: binary-clone each NF page -> binary-clone each paired Boleto page
   for (const rec of records) {
-    const nfDoc = loadedDocs[rec.sourcePdfId];
+    const nfDoc = loadedNfDocs[rec.sourcePdfId];
     if (nfDoc && rec.sourcePageIndices.length > 0) {
       for (const pageIndex of rec.sourcePageIndices) {
         const [copiedNfPage] = await outDoc.copyPages(nfDoc, [pageIndex]);
@@ -1184,9 +1209,9 @@ export async function exportFinalInterleavedPdf(
       }
     }
 
-    const bolDoc = loadedDocs.boletos;
-    if (bolDoc) {
-      for (const bol of rec.boletos) {
+    for (const bol of rec.boletos) {
+      const bolDoc = loadedBoletoDocs.get(bol.sourceFileId);
+      if (bolDoc) {
         const [copiedBol] = await outDoc.copyPages(bolDoc, [bol.sourcePageIndex]);
         outDoc.addPage(copiedBol);
       }

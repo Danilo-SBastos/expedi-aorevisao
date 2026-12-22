@@ -62,7 +62,9 @@ export interface BoletoItem {
   amount: number;
   nossoNumero?: string;
   linhaDigitavel?: string;
-  sourcePageIndex: number; // 0-indexed page in uploaded boletos PDF
+  sourceFileId: string; // ID of the uploaded boleto PDF file
+  sourceFileName: string; // File name for trace & display
+  sourcePageIndex: number; // 0-indexed page in that boleto PDF
   sourcePdfId: FileSlotKey;
   rawText: string;
 }
@@ -104,6 +106,15 @@ export interface InvoiceRecord {
 
 export interface UploadedSlotFile {
   slot: FileSlotKey;
+  fileName: string;
+  fileSizeBytes: number;
+  pageCount: number;
+  rawBytes: ArrayBuffer;
+  uploadedAt: string;
+}
+
+export interface UploadedBoletoFile {
+  id: string;
   fileName: string;
   fileSizeBytes: number;
   pageCount: number;

@@ -324,7 +324,8 @@ export function InvoiceDetailDrawer({
                     </div>
 
                     <p className="font-mono text-[11px] text-on-surface-muted tabular-nums">
-                      Doc: {boleto.documentNumberRaw} • Pág. {boleto.sourcePageIndex + 1} do PDF
+                      Doc: {boleto.documentNumberRaw} • {boleto.sourceFileName} (Pág.{' '}
+                      {boleto.sourcePageIndex + 1})
                       {boleto.nossoNumero ? ` • Nosso Nº: ${boleto.nossoNumero}` : ''}
                     </p>
 
@@ -385,7 +386,8 @@ export function InvoiceDetailDrawer({
                         {ub.documentNumberRaw}
                       </p>
                       <p className="font-body text-[12px] text-on-surface-muted truncate">
-                        {ub.payerName || `Pág. ${ub.sourcePageIndex + 1} do PDF de Boletos`}
+                        {ub.payerName ? `${ub.payerName} • ` : ''}
+                        {ub.sourceFileName} (Pág. {ub.sourcePageIndex + 1})
                       </p>
                     </div>
                     <button

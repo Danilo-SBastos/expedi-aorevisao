@@ -48,6 +48,8 @@ Validar cada item/nota contra a tabela oficial da operação:
 - **Divergência:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
 
 ## 5. Regras de Leitura e Pareamento dos Boletos (Banco do Brasil / TOTVS)
+- **Suporte a Múltiplos Arquivos PDF Simultâneos:** O Card 3 ("Boletos da Carga") aceita 1 ou múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando novos arquivos enviados sem duplicar arquivos com mesmo nome e tamanho.
+- **Pool Unificado de Páginas (`fileIndex` + `pageIndex`):** O leitor itera por todos os arquivos PDF de boletos carregados e processa cada arquivo página por página, armazenando em cada boleto a referência exata do arquivo de origem (`sourceFileId`) e o índice da página (`sourcePageIndex`).
 - **1 Página A4 = 1 Único Boleto:** O layout do boleto contém duas vias na mesma folha (*Recibo do Pagador* na metade superior e *Ficha de Compensação* na metade inferior). O parser DEVE extrair apenas a primeira ocorrência de cada página para não duplicar títulos.
 - **Campos Extraídos por Boleto:**
   - `Núm. do documento`: Ex. `000375361` ou `000375361/1` (extrair o número base da NF removendo sufixos de parcela e zeros à esquerda).
@@ -58,6 +60,7 @@ Validar cada item/nota contra a tabela oficial da operação:
 - **Validação de Espelho Cadastral e Financeira:**
   - Validar obrigatoriamente se o **CNPJ do Beneficiário** (`08.683.964/0002-74` ou `33.240.107/0001-66`) e o **CPF/CNPJ do Pagador/Destinatário** são idênticos entre a DANFE e o Boleto. Qualquer divergência cadastral deve ser sinalizada no **Índice de Divergências**.
   - Somar os valores dos boletos vinculados e comparar com o **Valor Total da NF** (tolerância de R$ 0,02). Divergências de soma, vendas (`5401`/`5405`) sem boleto ou boletos sobrando sem NF devem ir para o **Índice de Divergências**.
+- **Clonagem Binária por Arquivo de Origem:** Na exportação (pacote completo ou apenas boletos reordenados), cada arquivo PDF de boleto necessário é aberto via `pdf-lib` e tem apenas a página exata (`sourcePageIndex`) clonada via `copyPages` sem alterar nada do conteúdo original.
 
 ## 6. Estrutura Obrigatória do PDF Final Gerado
 Ao clicar em exportar o PDF completo, gerar um único arquivo com:

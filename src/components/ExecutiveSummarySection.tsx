@@ -217,8 +217,8 @@ export function ExecutiveSummarySection({
                       Boleto sem NF vinculada (Doc. {ub.documentNumberRaw}
                       {ub.payerName ? ` — ${ub.payerName}` : ''})
                     </strong>
-                    : Venc. {ub.dueDate} • {formatCurrencyBRL(ub.amount)} (Página{' '}
-                    {ub.sourcePageIndex + 1} do PDF de Boletos)
+                    : Venc. {ub.dueDate} • {formatCurrencyBRL(ub.amount)} ({ub.sourceFileName} •
+                    Pág. {ub.sourcePageIndex + 1})
                   </li>
                 ))}
               </ul>

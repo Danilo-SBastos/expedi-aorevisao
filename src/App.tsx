@@ -10,8 +10,8 @@ import { StickyExportBar } from './components/StickyExportBar';
 import type {
   AuditFilter,
   BoletoItem,
-  FileSlotKey,
   InvoiceRecord,
+  UploadedBoletoFile,
   UploadedSlotFile,
 } from './types/audit';
 import {
@@ -39,7 +39,10 @@ interface ToastState {
 
 export default function App() {
   // Zeroed initial state: no preloaded files or mock route data
-  const [files, setFiles] = useState<Partial<Record<FileSlotKey, UploadedSlotFile>>>({});
+  const [nfFiles, setNfFiles] = useState<Partial<Record<'nf0202' | 'nf0301', UploadedSlotFile>>>(
+    {},
+  );
+  const [boletoFiles, setBoletoFiles] = useState<UploadedBoletoFile[]>([]);
   const [records, setRecords] = useState<InvoiceRecord[]>([]);
   const [unmatchedBoletos, setUnmatchedBoletos] = useState<BoletoItem[]>([]);
   const [hasProcessed, setHasProcessed] = useState(false);
@@ -93,9 +96,19 @@ export default function App() {
     [records, rawTextRecordId],
   );
 
-  const canProcess = Boolean((files.nf0202 || files.nf0301) && files.boletos);
+  const canProcess = Boolean((nfFiles.nf0202 || nfFiles.nf0301) && boletoFiles.length > 0);
 
-  async function handleFileSelected(slot: FileSlotKey, file: File) {
+  function resetAuditResults() {
+    if (hasProcessed) {
+      setHasProcessed(false);
+      setRecords([]);
+      setUnmatchedBoletos([]);
+      setSelectedRecordId(null);
+      setRawTextRecordId(null);
+    }
+  }
+
+  async function handleNfFileSelected(slot: 'nf0202' | 'nf0301', file: File) {
     try {
       const rawBytes = await file.arrayBuffer();
       const pageCount = await getPdfPageCount(rawBytes);
@@ -104,7 +117,7 @@ export default function App() {
         timeStyle: 'short',
       }).format(new Date());
 
-      setFiles((prev) => ({
+      setNfFiles((prev) => ({
         ...prev,
         [slot]: {
           slot,
@@ -116,14 +129,7 @@ export default function App() {
         },
       }));
 
-      // If user swaps a file after processing, keep them prompted to re-process or let them process cleanly
-      if (hasProcessed) {
-        setHasProcessed(false);
-        setRecords([]);
-        setUnmatchedBoletos([]);
-        setSelectedRecordId(null);
-        setRawTextRecordId(null);
-      }
+      resetAuditResults();
 
       showToast(
         'success',
@@ -137,24 +143,92 @@ export default function App() {
     }
   }
 
-  function handleRemoveSlot(slot: FileSlotKey) {
-    setFiles((prev) => {
+  function handleRemoveNfSlot(slot: 'nf0202' | 'nf0301') {
+    setNfFiles((prev) => {
       const next = { ...prev };
       delete next[slot];
       return next;
     });
-    if (hasProcessed) {
-      setHasProcessed(false);
-      setRecords([]);
-      setUnmatchedBoletos([]);
-      setSelectedRecordId(null);
-      setRawTextRecordId(null);
+    resetAuditResults();
+    showToast('info', 'Arquivo de Nota Fiscal removido da carga.');
+  }
+
+  async function handleBoletoFilesAdded(selectedFiles: File[]) {
+    const existingKeys = new Set(boletoFiles.map((f) => `${f.fileName}::${f.fileSizeBytes}`));
+    const uniqueIncoming: File[] = [];
+    let duplicateCount = 0;
+
+    for (const file of selectedFiles) {
+      const key = `${file.name}::${file.size}`;
+      if (existingKeys.has(key)) {
+        duplicateCount += 1;
+      } else {
+        existingKeys.add(key);
+        uniqueIncoming.push(file);
+      }
     }
-    showToast('info', 'Arquivo removido da carga.');
+
+    if (uniqueIncoming.length === 0) {
+      if (duplicateCount > 0) {
+        showToast('info', 'Arquivo(s) de boleto já estavam carregados na fila.');
+      }
+      return;
+    }
+
+    const uploadedAt = new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    }).format(new Date());
+
+    const addedEntries: UploadedBoletoFile[] = [];
+    let failedCount = 0;
+
+    for (const file of uniqueIncoming) {
+      try {
+        const rawBytes = await file.arrayBuffer();
+        const pageCount = await getPdfPageCount(rawBytes);
+        addedEntries.push({
+          id: `bf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          fileName: file.name,
+          fileSizeBytes: file.size,
+          pageCount,
+          rawBytes,
+          uploadedAt,
+        });
+      } catch {
+        failedCount += 1;
+      }
+    }
+
+    if (addedEntries.length > 0) {
+      setBoletoFiles((prev) => [...prev, ...addedEntries]);
+      resetAuditResults();
+
+      const totalPagesAdded = addedEntries.reduce((sum, f) => sum + f.pageCount, 0);
+      showToast(
+        'success',
+        `${addedEntries.length} ${addedEntries.length === 1 ? 'arquivo de boleto adicionado' : 'arquivos de boletos adicionados'} (${totalPagesAdded} ${totalPagesAdded === 1 ? 'página' : 'páginas'})${duplicateCount > 0 ? ` • ${duplicateCount} duplicado(s) ignorado(s)` : ''}.`,
+      );
+    } else if (failedCount > 0) {
+      showToast('error', 'Não foi possível ler os PDFs de boletos selecionados.');
+    }
+  }
+
+  function handleRemoveBoletoFile(fileId: string) {
+    setBoletoFiles((prev) => prev.filter((f) => f.id !== fileId));
+    resetAuditResults();
+    showToast('info', 'Arquivo de boleto removido da fila.');
+  }
+
+  function handleClearBoletoFiles() {
+    setBoletoFiles([]);
+    resetAuditResults();
+    showToast('info', 'Lista de boletos limpa.');
   }
 
   function handleClearLoad() {
-    setFiles({});
+    setNfFiles({});
+    setBoletoFiles([]);
     setRecords([]);
     setUnmatchedBoletos([]);
     setHasProcessed(false);
@@ -166,24 +240,27 @@ export default function App() {
   }
 
   async function handleProcessLoad() {
-    if (!canProcess || !files.boletos) return;
+    if (!canProcess) return;
     setIsProcessing(true);
 
     try {
-      const [parsed0202, parsed0301, parsedBoletos] = await Promise.all([
-        files.nf0202
-          ? parseInvoicePdf(files.nf0202.rawBytes, '0202', 'nf0202')
+      const [parsed0202, parsed0301, parsedBoletosPerFile] = await Promise.all([
+        nfFiles.nf0202
+          ? parseInvoicePdf(nfFiles.nf0202.rawBytes, '0202', 'nf0202')
           : Promise.resolve([]),
-        files.nf0301
-          ? parseInvoicePdf(files.nf0301.rawBytes, '0301', 'nf0301')
+        nfFiles.nf0301
+          ? parseInvoicePdf(nfFiles.nf0301.rawBytes, '0301', 'nf0301')
           : Promise.resolve([]),
-        parseBoletosPdf(files.boletos.rawBytes),
+        Promise.all(
+          boletoFiles.map((bf) => parseBoletosPdf(bf.rawBytes, bf.id, bf.fileName)),
+        ),
       ]);
 
       const combinedInvoices = [...parsed0202, ...parsed0301];
+      const allBoletosPool = parsedBoletosPerFile.flat();
       const { pairedInvoices, unmatchedBoletos: leftover } = pairInvoicesWithBoletos(
         combinedInvoices,
-        parsedBoletos,
+        allBoletosPool,
       );
 
       setRecords(pairedInvoices);
@@ -194,7 +271,7 @@ export default function App() {
 
       showToast(
         'success',
-        `Auditoria concluída: ${pairedInvoices.length} ${pairedInvoices.length === 1 ? 'NF processada' : 'NFs processadas'} e ${parsedBoletos.length} ${parsedBoletos.length === 1 ? 'boleto lido' : 'boletos lidos'}.`,
+        `Auditoria concluída: ${pairedInvoices.length} ${pairedInvoices.length === 1 ? 'NF processada' : 'NFs processadas'} e ${allBoletosPool.length} ${allBoletosPool.length === 1 ? 'boleto lido' : 'boletos lidos'} em ${boletoFiles.length} ${boletoFiles.length === 1 ? 'arquivo' : 'arquivos'}.`,
       );
     } catch {
       showToast(
@@ -284,10 +361,10 @@ export default function App() {
   }
 
   async function handleExportBoletos() {
-    if (!files.boletos?.rawBytes) return;
+    if (boletoFiles.length === 0) return;
     setIsExportingBoletos(true);
     try {
-      await exportReorderedBoletosPdf(records, files.boletos.rawBytes);
+      await exportReorderedBoletosPdf(records, boletoFiles);
       showToast('success', 'PDF de boletos reordenados gerado e baixado com sucesso.');
     } catch {
       showToast('error', 'Falha ao gerar o PDF de boletos. Tente novamente.');
@@ -299,11 +376,15 @@ export default function App() {
   async function handleExportFinal() {
     setIsExportingFinal(true);
     try {
-      await exportFinalInterleavedPdf(records, summary, {
-        nf0202: files.nf0202?.rawBytes,
-        nf0301: files.nf0301?.rawBytes,
-        boletos: files.boletos?.rawBytes,
-      });
+      await exportFinalInterleavedPdf(
+        records,
+        summary,
+        {
+          nf0202: nfFiles.nf0202?.rawBytes,
+          nf0301: nfFiles.nf0301?.rawBytes,
+        },
+        boletoFiles,
+      );
       showToast(
         'success',
         'Pacote final para impressão (Folha de Rosto + NFs + Boletos) baixado.',
@@ -315,7 +396,7 @@ export default function App() {
     }
   }
 
-  const hasAnyFile = Object.keys(files).length > 0;
+  const hasAnyFile = Object.keys(nfFiles).length > 0 || boletoFiles.length > 0;
 
   return (
     <div className="min-h-screen bg-surface text-on-surface font-body flex flex-col">
@@ -330,11 +411,15 @@ export default function App() {
         }`}
       >
         <FileUploadSection
-          files={files}
+          nfFiles={nfFiles}
+          boletoFiles={boletoFiles}
           isProcessing={isProcessing}
           canProcess={canProcess}
-          onFileSelected={handleFileSelected}
-          onRemoveSlot={handleRemoveSlot}
+          onNfFileSelected={handleNfFileSelected}
+          onRemoveNfSlot={handleRemoveNfSlot}
+          onBoletoFilesAdded={handleBoletoFilesAdded}
+          onRemoveBoletoFile={handleRemoveBoletoFile}
+          onClearBoletoFiles={handleClearBoletoFiles}
           onProcessLoad={handleProcessLoad}
         />
 
@@ -351,8 +436,8 @@ export default function App() {
                 Aguardando envio dos PDFs da rota para iniciar a auditoria
               </h2>
               <p className="font-body text-[14px] leading-5 text-on-surface-muted">
-                Anexe os PDFs reais das Notas Fiscais (Empresa 0202 e opcional 0301) e dos Boletos
-                Consolidados na etapa 1 e clique em <strong>Processar e Auditar Carga</strong>.
+                Anexe os PDFs reais das Notas Fiscais (Empresa 0202 e opcional 0301) e um ou vários
+                PDFs de Boletos na etapa 1 e clique em <strong>Processar e Auditar Carga</strong>.
                 Todo o processamento ocorre localmente no seu navegador.
               </p>
             </div>
