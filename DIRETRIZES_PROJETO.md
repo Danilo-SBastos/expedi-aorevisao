@@ -2,9 +2,12 @@
 
 > **Regra Zero:** Toda alteração de código deve obedecer rigorosamente às regras fiscais, padrões de layout de PDF e diretrizes de segurança descritos neste arquivo. Nunca substituir dados reais extraídos dos PDFs por dados fictícios (mock) após a implementação.
 
-## 1. Arquitetura e Segurança (Compliance & LGPD)
-- **Processamento 100% Local (Client-Side):** Todo o parsing de texto (`pdfjs-dist`) e manipulação/mesclagem de páginas (`pdf-lib`) ocorre exclusivamente na memória do navegador do usuário.
+## 1. Arquitetura e Segurança (Compliance, Anti-Bot & LGPD)
+- **Processamento 100% Local (Client-Side):** Todo o parsing de texto (`pdfjs-dist`) e manipulação/mesclagem de páginas (`pdf-lib`) ocorre exclusivamente na memória do navegador do usuário, com modal discreto de transparência (**Privacidade & Segurança Local (LGPD)**) acessível no rodapé.
 - **Zero Backend Externo / Zero Banco de Dados:** Não enviar PDFs, CNPJs, chaves de acesso, valores ou nomes de clientes para APIs externas, servidores ou bancos em nuvem.
+- **Bloqueio de Bots, Scrapers e Indexação (`public/robots.txt` + `index.html`):** `public/robots.txt` bloqueia `User-agent: *` e crawlers de IA (`GPTBot`, `ChatGPT-User`, `CCBot`, `Google-Extended`, `anthropic-ai`, `ClaudeBot`, `Bytespider`, `PerplexityBot`), reforçado pelas meta tags `noindex, nofollow, noarchive`.
+- **Cabeçalhos HTTP de Produção (`vercel.json`):** Aplicação obrigatória em todas as rotas (`/(.*)`) de `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Robots-Tag: noindex, nofollow, noarchive`, `Strict-Transport-Security` (HSTS preload) e `Content-Security-Policy` restritiva (`connect-src 'self' blob:`, `worker-src 'self' blob:`, `frame-ancestors 'none'`).
+- **Validação Binária & Anti-Spam de Frontend:** Antes de qualquer leitura no `pdfjs-dist`, validar o **Magic Number** (`%PDF-`, bytes `0x25 0x50 0x44 0x46 0x2D`) no início do `ArrayBuffer` e impor limite máximo de **25 MB por arquivo** (e teto por lote/slot). Proteger ações críticas (**Processar e Auditar Carga** e botões de exportação) com **cooldown de 2 segundos**, bloqueio durante carregamento e campo **honeypot** invisível para automações.
 - **Preservação de UI:** Manter fielmente o layout executivo claro (Off-White `#F8FAFC` + Navy `#0F172A` + cards brancos) importado do Google Stitch, com fluxo guiado em 3 passos (`Entrada -> Auditoria -> Exportação`).
 - **Integridade Absoluta dos PDFs Originais (Não Alterar Conteúdo):**
   - Nunca recriar, renderizar em `<canvas>`, converter em imagem ou reescrever o conteúdo das páginas das Notas Fiscais ou dos Boletos.

@@ -21,7 +21,10 @@ import { formatCountLabel, formatFileSize } from '../utils/formatters';
 interface FileUploadSectionProps {
   filesBySlot: Record<FileSlotKey, UploadedPdfFile[]>;
   isProcessing: boolean;
+  isProcessCooldown: boolean;
   canProcess: boolean;
+  honeypotValue: string;
+  onHoneypotChange: (value: string) => void;
   onSlotFilesAdded: (slot: FileSlotKey, files: File[]) => void;
   onRemoveSlotFile: (slot: FileSlotKey, fileId: string) => void;
   onClearSlot: (slot: FileSlotKey) => void;
@@ -83,7 +86,10 @@ const UPLOAD_SLOTS: SlotCardConfig[] = [
 export function FileUploadSection({
   filesBySlot,
   isProcessing,
+  isProcessCooldown,
   canProcess,
+  honeypotValue,
+  onHoneypotChange,
   onSlotFilesAdded,
   onRemoveSlotFile,
   onClearSlot,
@@ -137,6 +143,16 @@ export function FileUploadSection({
         >
           1. Selecione os Arquivos da Rota
         </h2>
+        <input
+          type="text"
+          name="company_website_url"
+          value={honeypotValue}
+          onChange={(e) => onHoneypotChange(e.target.value)}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className="fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none"
+        />
       </div>
 
       {/* 3-Column Multi-PDF Dropzone Grid */}
@@ -299,7 +315,7 @@ export function FileUploadSection({
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            disabled={!canProcess || isProcessing}
+            disabled={!canProcess || isProcessing || isProcessCooldown}
             onClick={onProcessLoad}
             className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-on-primary font-label text-[14px] leading-5 font-semibold transition-all duration-150 ease-out hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-45 disabled:cursor-not-allowed min-h-[44px] cursor-pointer"
           >

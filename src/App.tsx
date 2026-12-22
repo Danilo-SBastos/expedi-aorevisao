@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, FileUp, Info, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileUp, Info, ShieldCheck, X } from 'lucide-react';
 import { AuditTableSection } from './components/AuditTableSection';
 import { ExecutiveSummarySection } from './components/ExecutiveSummarySection';
 import { FileUploadSection } from './components/FileUploadSection';
 import { HeaderBar } from './components/HeaderBar';
 import { InvoiceDetailDrawer } from './components/InvoiceDetailDrawer';
+import { LgpdPrivacyModal } from './components/LgpdPrivacyModal';
 import { RawTextModal } from './components/RawTextModal';
 import { StickyExportBar } from './components/StickyExportBar';
 import type {
@@ -50,6 +51,24 @@ const SLOT_LABEL: Record<FileSlotKey, string> = {
   boletos: 'Boletos',
 };
 
+const MAX_PDF_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB per file
+const MAX_FILES_PER_BATCH = 40;
+const MAX_FILES_PER_SLOT = 60;
+const ACTION_COOLDOWN_MS = 2000;
+
+/** Validates %PDF- binary magic header (0x25 0x50 0x44 0x46 0x2D) before parsing */
+function hasValidPdfMagicBytes(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 5) return false;
+  const header = new Uint8Array(buffer, 0, 5);
+  return (
+    header[0] === 0x25 &&
+    header[1] === 0x50 &&
+    header[2] === 0x44 &&
+    header[3] === 0x46 &&
+    header[4] === 0x2d
+  );
+}
+
 export default function App() {
   // Zeroed initial state: no preloaded files or mock route data
   const [filesBySlot, setFilesBySlot] =
@@ -65,11 +84,19 @@ export default function App() {
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
 
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isProcessCooldown, setIsProcessCooldown] = useState(false);
   const [isExportingBoletos, setIsExportingBoletos] = useState(false);
   const [isExportingFinal, setIsExportingFinal] = useState(false);
+  const [isExportCooldown, setIsExportCooldown] = useState(false);
+  const [honeypotValue, setHoneypotValue] = useState('');
+  const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
+  const processCooldownRef = useRef(false);
+  const processCooldownTimerRef = useRef<number | null>(null);
+  const exportCooldownRef = useRef(false);
+  const exportCooldownTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((kind: ToastKind, message: string) => {
     if (toastTimerRef.current) {
@@ -81,9 +108,35 @@ export default function App() {
     }, 4200);
   }, []);
 
+  const triggerProcessCooldown = useCallback(() => {
+    processCooldownRef.current = true;
+    setIsProcessCooldown(true);
+    if (processCooldownTimerRef.current) {
+      window.clearTimeout(processCooldownTimerRef.current);
+    }
+    processCooldownTimerRef.current = window.setTimeout(() => {
+      processCooldownRef.current = false;
+      setIsProcessCooldown(false);
+    }, ACTION_COOLDOWN_MS);
+  }, []);
+
+  const triggerExportCooldown = useCallback(() => {
+    exportCooldownRef.current = true;
+    setIsExportCooldown(true);
+    if (exportCooldownTimerRef.current) {
+      window.clearTimeout(exportCooldownTimerRef.current);
+    }
+    exportCooldownTimerRef.current = window.setTimeout(() => {
+      exportCooldownRef.current = false;
+      setIsExportCooldown(false);
+    }, ACTION_COOLDOWN_MS);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (processCooldownTimerRef.current) window.clearTimeout(processCooldownTimerRef.current);
+      if (exportCooldownTimerRef.current) window.clearTimeout(exportCooldownTimerRef.current);
       revokeAllDownloadUrls();
     };
   }, []);
@@ -122,19 +175,37 @@ export default function App() {
   }, []);
 
   async function handleSlotFilesAdded(slot: FileSlotKey, selectedFiles: File[]) {
+    if (honeypotValue.trim().length > 0) return;
+
     const existingFiles = filesBySlot[slot];
+    const remainingSlotCapacity = Math.max(0, MAX_FILES_PER_SLOT - existingFiles.length);
+    if (remainingSlotCapacity === 0) {
+      showToast(
+        'error',
+        `Limite máximo de ${MAX_FILES_PER_SLOT} arquivos em ${SLOT_LABEL[slot]} atingido.`,
+      );
+      return;
+    }
+
     const existingKeys = new Set(existingFiles.map((f) => `${f.fileName}::${f.fileSizeBytes}`));
     const uniqueIncoming: File[] = [];
     let duplicateCount = 0;
 
-    for (const file of selectedFiles) {
+    for (const file of selectedFiles.slice(0, MAX_FILES_PER_BATCH)) {
       const key = `${file.name}::${file.size}`;
       if (existingKeys.has(key)) {
         duplicateCount += 1;
-      } else {
+      } else if (uniqueIncoming.length < remainingSlotCapacity) {
         existingKeys.add(key);
         uniqueIncoming.push(file);
       }
+    }
+
+    if (selectedFiles.length > MAX_FILES_PER_BATCH) {
+      showToast(
+        'info',
+        `Lote limitado a ${MAX_FILES_PER_BATCH} arquivos por vez por segurança. Os demais foram ignorados.`,
+      );
     }
 
     if (uniqueIncoming.length === 0) {
@@ -151,10 +222,21 @@ export default function App() {
 
     const addedEntries: UploadedPdfFile[] = [];
     let failedCount = 0;
+    let invalidSecurityCount = 0;
 
     for (const file of uniqueIncoming) {
+      if (file.size <= 0 || file.size > MAX_PDF_FILE_SIZE_BYTES) {
+        invalidSecurityCount += 1;
+        continue;
+      }
+
       try {
         const rawBytes = await file.arrayBuffer();
+        if (!hasValidPdfMagicBytes(rawBytes)) {
+          invalidSecurityCount += 1;
+          continue;
+        }
+
         const { pageCount, detectedItemCount } = await inspectUploadedPdfFile(rawBytes, slot);
         addedEntries.push({
           id: `${slot}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -194,7 +276,16 @@ export default function App() {
           addedEntries.length === 1 ? 'arquivo adicionado' : 'arquivos adicionados'
         } (${totalItemsAdded} ${itemLabel})${
           duplicateCount > 0 ? ` • ${duplicateCount} duplicado(s) ignorado(s)` : ''
+        }${
+          invalidSecurityCount > 0
+            ? ` • ${invalidSecurityCount} arquivo(s) rejeitado(s) (formato/tamanho)`
+            : ''
         }.`,
+      );
+    } else if (invalidSecurityCount > 0) {
+      showToast(
+        'error',
+        `Arquivo rejeitado em ${SLOT_LABEL[slot]}: verifique se é um PDF autêntico (assinatura %PDF-) com até 25 MB.`,
       );
     } else if (failedCount > 0) {
       showToast(
@@ -237,7 +328,9 @@ export default function App() {
   }, [showToast]);
 
   async function handleProcessLoad() {
-    if (!canProcess) return;
+    if (honeypotValue.trim().length > 0) return;
+    if (!canProcess || isProcessing || processCooldownRef.current) return;
+
     revokeAllDownloadUrls();
     setRecords([]);
     setUnmatchedBoletos([]);
@@ -285,6 +378,7 @@ export default function App() {
       );
     } finally {
       setIsProcessing(false);
+      triggerProcessCooldown();
     }
   }
 
@@ -374,7 +468,16 @@ export default function App() {
   }
 
   async function handleExportBoletos() {
-    if (filesBySlot.boletos.length === 0) return;
+    if (honeypotValue.trim().length > 0) return;
+    if (
+      filesBySlot.boletos.length === 0 ||
+      isExportingBoletos ||
+      isExportingFinal ||
+      exportCooldownRef.current
+    ) {
+      return;
+    }
+
     setIsExportingBoletos(true);
     try {
       await exportReorderedBoletosPdf(records, filesBySlot.boletos);
@@ -383,10 +486,16 @@ export default function App() {
       showToast('error', 'Falha ao gerar o PDF de boletos. Tente novamente.');
     } finally {
       setIsExportingBoletos(false);
+      triggerExportCooldown();
     }
   }
 
   async function handleExportFinal() {
+    if (honeypotValue.trim().length > 0) return;
+    if (isExportingFinal || isExportingBoletos || exportCooldownRef.current) {
+      return;
+    }
+
     setIsExportingFinal(true);
     try {
       const allUploadedFiles = [
@@ -403,6 +512,7 @@ export default function App() {
       showToast('error', 'Falha ao gerar o PDF final intercalado. Tente novamente.');
     } finally {
       setIsExportingFinal(false);
+      triggerExportCooldown();
     }
   }
 
@@ -418,15 +528,14 @@ export default function App() {
         onClearLoad={handleClearLoad}
       />
 
-      <main
-        className={`flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-8 ${
-          hasProcessed ? 'pb-28' : 'pb-12'
-        }`}
-      >
+      <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-4 flex flex-col gap-8">
         <FileUploadSection
           filesBySlot={filesBySlot}
           isProcessing={isProcessing}
+          isProcessCooldown={isProcessCooldown}
           canProcess={canProcess}
+          honeypotValue={honeypotValue}
+          onHoneypotChange={setHoneypotValue}
           onSlotFilesAdded={handleSlotFilesAdded}
           onRemoveSlotFile={handleRemoveSlotFile}
           onClearSlot={handleClearSlot}
@@ -475,11 +584,31 @@ export default function App() {
         )}
       </main>
 
+      {/* Discreet LGPD Privacy & Local Security Footer */}
+      <div
+        className={`w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-on-surface-muted ${
+          hasProcessed ? 'pb-24' : 'pb-8'
+        }`}
+      >
+        <span className="font-body">
+          Processamento 100% local em memória RAM • Zero envio externo de dados fiscais
+        </span>
+        <button
+          type="button"
+          onClick={() => setIsPrivacyModalOpen(true)}
+          className="inline-flex items-center gap-1.5 font-label text-[12px] font-semibold text-on-surface-muted hover:text-primary hover:underline cursor-pointer transition-colors"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-success" aria-hidden="true" />
+          <span>Privacidade &amp; Segurança Local (LGPD)</span>
+        </button>
+      </div>
+
       {hasProcessed && (
         <StickyExportBar
           summary={summary}
           isExportingBoletos={isExportingBoletos}
           isExportingFinal={isExportingFinal}
+          isExportCooldown={isExportCooldown}
           onExportBoletos={handleExportBoletos}
           onExportFinal={handleExportFinal}
         />
@@ -501,6 +630,11 @@ export default function App() {
       <RawTextModal
         record={rawTextRecord}
         onClose={() => setRawTextRecordId(null)}
+      />
+
+      <LgpdPrivacyModal
+        open={isPrivacyModalOpen}
+        onClose={() => setIsPrivacyModalOpen(false)}
       />
 
       {/* Non-blocking Toast Feedback */}
