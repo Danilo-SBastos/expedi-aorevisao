@@ -67,6 +67,8 @@ export function InvoiceDetailDrawer({
 
   const boletosTotal = record.boletos.reduce((sum, b) => sum + b.amount, 0);
 
+  const uniqueNfSourceFiles = Array.from(new Set(record.sourcePages.map((p) => p.fileName)));
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end"
@@ -86,10 +88,11 @@ export function InvoiceDetailDrawer({
         {/* Header */}
         <header className="px-6 py-4 bg-header-navy text-on-header-navy flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <p className="font-mono text-[12px] text-header-navy-muted tabular-nums">
+            <p className="font-mono text-[12px] text-header-navy-muted tabular-nums truncate">
               Ordem {formatOrderNumber(record.orderIndex)} • Empresa {record.company} •{' '}
-              {record.sourcePageIndices.length}{' '}
-              {record.sourcePageIndices.length === 1 ? 'folha' : 'folhas'}
+              {record.sourcePages.length}{' '}
+              {record.sourcePages.length === 1 ? 'folha' : 'folhas'}
+              {uniqueNfSourceFiles.length > 0 ? ` (${uniqueNfSourceFiles.join(', ')})` : ''}
             </p>
             <h2
               id="drawer-title"

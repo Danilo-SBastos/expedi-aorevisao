@@ -9,7 +9,7 @@ import {
   type DeclaredDuplicate,
   type FileSlotKey,
   type InvoiceRecord,
-  type UploadedBoletoFile,
+  type UploadedPdfFile,
 } from '../types/audit';
 import { validateCfopAndNatureza } from './auditEngine';
 import {
@@ -26,11 +26,23 @@ import {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+interface PositionedChunk {
+  str: string;
+  x: number;
+  y: number;
+}
+
 interface ExtractedPdfPage {
   pageIndex: number; // 0-indexed
   pageNumber: number; // 1-indexed
   lines: string[];
   text: string;
+  chunks: PositionedChunk[];
+}
+
+interface ExtractedSlotPdfPage extends ExtractedPdfPage {
+  fileId: string;
+  fileName: string;
 }
 
 function sanitizePdfText(text: string): string {
@@ -64,18 +76,12 @@ async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<Extracte
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
 
-    interface PositionedChunk {
-      str: string;
-      x: number;
-      y: number;
-    }
-
     const chunks: PositionedChunk[] = [];
     for (const item of content.items) {
       if ('str' in item && item.str.trim().length > 0) {
         const transform = item.transform as number[];
         chunks.push({
-          str: item.str,
+          str: item.str.trim(),
           x: transform[4] ?? 0,
           y: transform[5] ?? 0,
         });
@@ -101,7 +107,7 @@ async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<Extracte
     const lines = lineGroups.map((group) => {
       group.sort((a, b) => a.x - b.x);
       return group
-        .map((c) => c.str.trim())
+        .map((c) => c.str)
         .filter(Boolean)
         .join(' ')
         .replace(/\s+/g, ' ')
@@ -113,6 +119,7 @@ async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<Extracte
       pageNumber: i,
       lines,
       text: lines.join('\n'),
+      chunks,
     });
   }
 
@@ -330,15 +337,36 @@ function extractCustomerInfo(
 
 function extractDeclaredDuplicates(text: string): DeclaredDuplicate[] {
   const results: DeclaredDuplicate[] = [];
+  const blockMatch = text.match(
+    /FATURA\s*\/?\s*DUPLICATAS([\s\S]{0,600}?)(?:TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO|DADOS\s+ADICIONAIS)/i,
+  );
+  const scopeText = blockMatch ? blockMatch[1] : text;
+
   const regex = /\b(\d{3})\s*[|\s-]+\s*(\d{2}\/\d{2}\/\d{4})\s*[|\s-]+\s*(?:R\$\s*)?([\d.]+,\d{2})/g;
   let match: RegExpExecArray | null;
-  while ((match = regex.exec(text)) !== null) {
+  while ((match = regex.exec(scopeText)) !== null) {
     results.push({
       parcel: match[1],
       dueDate: match[2],
       amount: parseBrazilianNumber(match[3]),
     });
   }
+
+  // Fallback for multi-column TOTVS FATURA/DUPLICATAS where parcels, dates, and values align across rows
+  if (results.length === 0 && blockMatch) {
+    const parcels = scopeText.match(/\b(\d{3})\b/g) ?? [];
+    const dates = scopeText.match(/\b(\d{2}\/\d{2}\/\d{4})\b/g) ?? [];
+    const amounts = scopeText.match(/\b([\d.]+,\d{2})\b/g) ?? [];
+    const count = Math.min(parcels.length, dates.length, amounts.length);
+    for (let i = 0; i < count; i += 1) {
+      results.push({
+        parcel: parcels[i],
+        dueDate: dates[i],
+        amount: parseBrazilianNumber(amounts[i]),
+      });
+    }
+  }
+
   return results;
 }
 
@@ -403,20 +431,14 @@ function extractTotalsAndLogistics(lines: string[], text: string): {
   return { value, grossWeightKg, volumes };
 }
 
-export async function parseInvoicePdf(
-  buffer: ArrayBuffer,
-  slotCompany: CompanyCode,
-  sourceSlot: FileSlotKey,
-): Promise<InvoiceRecord[]> {
-  const pages = await extractPagesStructuredText(buffer);
+interface InvoicePageGroup<T extends ExtractedPdfPage> {
+  nfNumber?: string;
+  accessKey?: string;
+  pages: T[];
+}
 
-  interface PageGroup {
-    nfNumber?: string;
-    accessKey?: string;
-    pages: ExtractedPdfPage[];
-  }
-
-  const groups: PageGroup[] = [];
+function groupDanfePages<T extends ExtractedPdfPage>(pages: T[]): InvoicePageGroup<T>[] {
+  const groups: InvoicePageGroup<T>[] = [];
 
   for (const page of pages) {
     const nfNumber = extractDanfeNfNumber(page.lines, page.text);
@@ -446,6 +468,49 @@ export async function parseInvoicePdf(
       });
     }
   }
+
+  return groups;
+}
+
+export async function inspectUploadedPdfFile(
+  buffer: ArrayBuffer,
+  slot: FileSlotKey,
+): Promise<{ pageCount: number; detectedItemCount: number }> {
+  const pages = await extractPagesStructuredText(buffer);
+  if (slot === 'boletos') {
+    return {
+      pageCount: pages.length,
+      detectedItemCount: pages.length,
+    };
+  }
+
+  const groups = groupDanfePages(pages);
+  return {
+    pageCount: pages.length,
+    detectedItemCount: groups.length,
+  };
+}
+
+export async function parseInvoicePdfFiles(
+  files: UploadedPdfFile[],
+  slotCompany: CompanyCode,
+  sourceSlot: FileSlotKey,
+): Promise<InvoiceRecord[]> {
+  if (files.length === 0) return [];
+
+  const allPages: ExtractedSlotPdfPage[] = [];
+  for (const file of files) {
+    const extracted = await extractPagesStructuredText(file.rawBytes);
+    for (const page of extracted) {
+      allPages.push({
+        ...page,
+        fileId: file.id,
+        fileName: file.fileName,
+      });
+    }
+  }
+
+  const groups = groupDanfePages(allPages);
 
   return groups.map((group, idx) => {
     const firstPage = group.pages[0];
@@ -496,10 +561,16 @@ export async function parseInvoicePdf(
       volumes,
       declaredDuplicates,
       boletos: [],
+      sourcePages: group.pages.map((p) => ({
+        fileId: p.fileId,
+        fileName: p.fileName,
+        pageIndex: p.pageIndex,
+      })),
       sourcePageIndices: group.pages.map((p) => p.pageIndex),
       sourcePdfId: sourceSlot,
       rawTextPages: group.pages.map((p) => ({
         pageNumber: p.pageNumber,
+        fileName: p.fileName,
         text: p.text,
       })),
       divergenceReasons: [],
@@ -508,20 +579,83 @@ export async function parseInvoicePdf(
   });
 }
 
-function splitFirstBoletoCopy(pageText: string): { primaryHalf: string; fullPage: string } {
+function splitFirstBoletoCopy(page: ExtractedPdfPage): {
+  primaryHalf: string;
+  fullPage: string;
+  primaryChunks: PositionedChunk[];
+} {
   // TOTVS / BB boleto has "Recibo do Pagador" (top) and "Ficha de Compensação" (bottom)
   // Always prioritize the first copy on the page to avoid duplicate extraction
-  const markerIdx = pageText.search(/Ficha\s+de\s+Compensa[çc][ãa]o/i);
+  const markerIdx = page.text.search(/Ficha\s+de\s+Compensa[çc][ãa]o/i);
+  const fichaChunk = page.chunks.find((c) => /Ficha\s+de\s+Compensa[çc][ãa]o/i.test(c.str));
+
+  const primaryChunks = fichaChunk
+    ? page.chunks.filter((c) => c.y > fichaChunk.y + 4)
+    : page.chunks;
+
   if (markerIdx > 80) {
     return {
-      primaryHalf: pageText.slice(0, markerIdx),
-      fullPage: pageText,
+      primaryHalf: page.text.slice(0, markerIdx),
+      fullPage: page.text,
+      primaryChunks: primaryChunks.length > 0 ? primaryChunks : page.chunks,
     };
   }
   return {
-    primaryHalf: pageText,
-    fullPage: pageText,
+    primaryHalf: page.text,
+    fullPage: page.text,
+    primaryChunks: page.chunks,
   };
+}
+
+function extractSpatialFieldBelowLabel(
+  chunks: PositionedChunk[],
+  labelRegex: RegExp,
+  options?: { minXOffset?: number; maxXOffset?: number; maxYDrop?: number },
+): string | undefined {
+  const labelChunk = chunks.find((c) => labelRegex.test(c.str));
+  if (!labelChunk) return undefined;
+
+  const minX = labelChunk.x - (options?.minXOffset ?? 20);
+  const maxX = labelChunk.x + (options?.maxXOffset ?? 120);
+  const maxYDrop = options?.maxYDrop ?? 24;
+
+  const candidates = chunks
+    .filter(
+      (c) =>
+        c.y < labelChunk.y - 3 &&
+        c.y >= labelChunk.y - maxYDrop &&
+        c.x >= minX &&
+        c.x <= maxX,
+    )
+    .sort((a, b) => {
+      const yDiff = Math.abs(b.y - a.y);
+      if (yDiff > 4) return b.y - a.y; // closest row below label
+      return Math.abs(a.x - labelChunk.x) - Math.abs(b.x - labelChunk.x);
+    });
+
+  if (candidates.length === 0) return undefined;
+  const targetY = candidates[0].y;
+  return candidates
+    .filter((c) => Math.abs(c.y - targetY) <= 3)
+    .sort((a, b) => a.x - b.x)
+    .map((c) => c.str)
+    .join(' ')
+    .trim();
+}
+
+function stripDatesYearsAndBarcodeNoise(raw: string): string {
+  return raw
+    .replace(/\b\d{2}\/\d{2}\/\d{4}\b/g, ' ') // DD/MM/YYYY
+    .replace(/\b\d{2}\/\d{2}\/\d{2}\b/g, ' ') // DD/MM/YY
+    .replace(/\b(?:19|20)\d{2}\b/g, ' ') // Standalone years (2025, 2026, 2027...)
+    .replace(/\b\d{5}\.\d{5,6}\b/g, ' '); // Linha digitável dotted blocks
+}
+
+function extractBoletoDocTokenFromString(raw: string): string | undefined {
+  const sanitized = stripDatesYearsAndBarcodeNoise(raw);
+  // Strictly 5 to 9 digits with optional installment suffix (/1, /01, -1, -01)
+  const match = sanitized.match(/(?<!\d)(\d{5,9}(?:\s*[/-]\s*\d{1,2})?)(?![\d.])/);
+  return match ? match[1].replace(/\s+/g, '') : undefined;
 }
 
 function parseDocumentNumberToBaseNf(docRaw: string): {
@@ -533,8 +667,9 @@ function parseDocumentNumberToBaseNf(docRaw: string): {
   const cleaned = docRaw.trim();
   if (!cleaned) return {};
 
-  // Examples: "000375361/1", "375361-2", "000375361/01", "000375361"
-  const splitMatch = cleaned.match(/^(\d{3,9})(?:\s*[/-]\s*(\d{1,2}))?/);
+  // Strictly 5 to 9 digits for NF base number (prevents 4-digit years like 2026)
+  // Examples: "000375361", "000375361/1", "000375361/01", "375361-2"
+  const splitMatch = cleaned.match(/^(\d{5,9})(?:\s*[/-]\s*(\d{1,2}))?$/);
   if (!splitMatch) return {};
 
   const nfDigits = splitMatch[1];
@@ -556,100 +691,223 @@ export async function parseBoletosPdf(
   const pages = await extractPagesStructuredText(buffer);
 
   return pages.map((page) => {
-    const { primaryHalf, fullPage } = splitFirstBoletoCopy(page.text);
+    const { primaryHalf, fullPage, primaryChunks } = splitFirstBoletoCopy(page);
     const primaryLines = primaryHalf.split('\n');
 
-    // 1) Beneficiário CNPJ (distinguish 0202 vs 0301)
+    // 1) Beneficiário CNPJ (formatted or unmasked 14 digits, distinguishing 0202 vs 0301)
     const primaryCnpjs = extractAllCnpjs(primaryHalf);
     const allCnpjs = extractAllCnpjs(fullPage);
     const combinedCnpjs = primaryCnpjs.length > 0 ? primaryCnpjs : allCnpjs;
+    const fullDigits = onlyDigits(fullPage);
 
     let beneficiaryCnpj: string | undefined;
-    if (combinedCnpjs.includes(COMPANY_CONFIG['0202'].cnpjDigits)) {
+    if (
+      combinedCnpjs.includes(COMPANY_CONFIG['0202'].cnpjDigits) ||
+      fullDigits.includes(COMPANY_CONFIG['0202'].cnpjDigits)
+    ) {
       beneficiaryCnpj = COMPANY_CONFIG['0202'].cnpjDigits;
-    } else if (combinedCnpjs.includes(COMPANY_CONFIG['0301'].cnpjDigits)) {
+    } else if (
+      combinedCnpjs.includes(COMPANY_CONFIG['0301'].cnpjDigits) ||
+      fullDigits.includes(COMPANY_CONFIG['0301'].cnpjDigits)
+    ) {
       beneficiaryCnpj = COMPANY_CONFIG['0301'].cnpjDigits;
     } else {
       beneficiaryCnpj = combinedCnpjs[0];
     }
 
-    // 2) Pagador CPF/CNPJ (excluding Beneficiário CNPJ)
-    const payerCandidates = allCnpjs.filter(
-      (c) =>
-        c !== beneficiaryCnpj &&
-        c !== COMPANY_CONFIG['0202'].cnpjDigits &&
-        c !== COMPANY_CONFIG['0301'].cnpjDigits,
-    );
-    let payerCnpj: string | undefined = payerCandidates[0];
-    if (!payerCnpj) {
-      const pagadorBlock = fullPage.match(/(?:Pagador|Sacado)[\s\S]{0,160}?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/i);
-      if (pagadorBlock) {
-        payerCnpj = onlyDigits(pagadorBlock[1]);
+    // 2) Pagador CPF/CNPJ (supports BOTH formatted and unmasked like "CPF/CNPJ: 04641376016059")
+    const payerBlockRegex =
+      /(?:Nome\s+do\s+Pagador|Pagador\s*:|Sacado\s*:)([\s\S]{0,240}?)(?:Sacador\/Avalista|Autentica[çc][ãa]o|Ficha\s+de\s+Compensa|$)/i;
+    const payerBlockMatch = primaryHalf.match(payerBlockRegex) || fullPage.match(payerBlockRegex);
+    let payerCnpj: string | undefined;
+
+    if (payerBlockMatch?.[1]) {
+      const block = payerBlockMatch[1];
+      const formattedDoc = block.match(/(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2})/);
+      if (formattedDoc) {
+        payerCnpj = onlyDigits(formattedDoc[1]);
+      } else {
+        const labeledRawDoc = block.match(/CPF\s*\/?\s*CNPJ\s*[:.]?\s*(\d{11}|\d{14})\b/i);
+        if (labeledRawDoc) {
+          payerCnpj = labeledRawDoc[1];
+        } else {
+          const raw14or11 = block.match(/\b(\d{14}|\d{11})\b/g) ?? [];
+          const validRaw = raw14or11.find(
+            (d) =>
+              d !== beneficiaryCnpj &&
+              d !== COMPANY_CONFIG['0202'].cnpjDigits &&
+              d !== COMPANY_CONFIG['0301'].cnpjDigits,
+          );
+          if (validRaw) payerCnpj = validRaw;
+        }
       }
     }
 
-    // 3) Pagador Name
+    if (!payerCnpj) {
+      const payerCandidates = allCnpjs.filter(
+        (c) =>
+          c !== beneficiaryCnpj &&
+          c !== COMPANY_CONFIG['0202'].cnpjDigits &&
+          c !== COMPANY_CONFIG['0301'].cnpjDigits,
+      );
+      payerCnpj = payerCandidates[0];
+    }
+
+    // 3) Pagador Name (never match "Recibo do Pagador")
     let payerName: string | undefined;
-    const pagadorLine = findLineValueAfterLabel(primaryLines, /Pagador|Sacado/i) ||
-      findLineValueAfterLabel(page.lines, /Pagador|Sacado/i);
-    if (pagadorLine) {
-      payerName = pagadorLine
+    const pagadorNameLine =
+      primaryLines.find((l) => /Nome\s+do\s+Pagador|^(?:Pagador|Sacado)\s*[:.]/i.test(l)) ||
+      page.lines.find((l) => /Nome\s+do\s+Pagador|^(?:Pagador|Sacado)\s*[:.]/i.test(l));
+    if (pagadorNameLine) {
+      payerName = pagadorNameLine
+        .replace(/.*?(?:Nome\s+do\s+Pagador|Pagador|Sacado)\s*[:.]?\s*/i, '')
+        .replace(/CPF\s*\/?\s*CNPJ.*$/i, '')
         .replace(/[-–]\s*CNPJ.*$/i, '')
-        .replace(/CPF\/CNPJ.*$/i, '')
         .replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*$/, '')
+        .replace(/\b\d{11,14}\b.*$/, '')
         .trim();
     }
 
-    // 4) Núm. do documento (first occurrence on page)
+    // 4) Núm. do documento (strictly 5-9 digits + optional /parcel, never confusing with dates/2026)
     let documentNumberRaw = '';
-    const docInline =
-      primaryHalf.match(/N[úu]m\.?\s*(?:do\s*)?Documento\s*[:.]?\s*([0-9]+(?:\s*[/-]\s*\d{1,2})?)/i) ||
-      fullPage.match(/N[úu]m\.?\s*(?:do\s*)?Documento\s*[:.]?\s*([0-9]+(?:\s*[/-]\s*\d{1,2})?)/i);
 
-    if (docInline?.[1]) {
-      documentNumberRaw = docInline[1].replace(/\s+/g, '');
-    } else {
-      const docLine = findLineValueAfterLabel(primaryLines, /N[úu]m\.?\s*(?:do\s*)?Documento/i) ||
-        findLineValueAfterLabel(page.lines, /N[úu]m\.?\s*(?:do\s*)?Documento/i);
-      const tokenMatch = docLine?.match(/\b(\d{4,9}(?:[/-]\d{1,2})?)\b/);
-      if (tokenMatch) documentNumberRaw = tokenMatch[1];
+    // 4a. Spatial column-below lookup in Recibo do Pagador (handles tabular BB/TOTVS forms cleanly)
+    const spatialDocCell =
+      extractSpatialFieldBelowLabel(primaryChunks, /N[úu]m\.?\s*(?:do\s*)?Documento/i, {
+        minXOffset: 16,
+        maxXOffset: 85,
+      }) ||
+      extractSpatialFieldBelowLabel(page.chunks, /N[úu]m\.?\s*(?:do\s*)?Documento/i, {
+        minXOffset: 16,
+        maxXOffset: 85,
+      });
+
+    if (spatialDocCell) {
+      const token = extractBoletoDocTokenFromString(spatialDocCell);
+      if (token) documentNumberRaw = token;
+    }
+
+    // 4b. Same-line inline match on primaryLines (without crossing newlines)
+    if (!documentNumberRaw) {
+      for (const line of primaryLines) {
+        const inlineMatch = line.match(
+          /N[úu]m\.?\s*(?:do\s*)?Documento\s*[:.]?\s*(\d{5,9}(?:\s*[/-]\s*\d{1,2})?)\b/i,
+        );
+        if (inlineMatch?.[1]) {
+          const token = extractBoletoDocTokenFromString(inlineMatch[1]);
+          if (token) {
+            documentNumberRaw = token;
+            break;
+          }
+        }
+      }
+    }
+
+    // 4c. Next-line lookup after "Núm. do documento" header row (stripping dates & years like 2026)
+    if (!documentNumberRaw) {
+      const searchLineArrays = [primaryLines, page.lines];
+      for (const lineArr of searchLineArrays) {
+        const labelIdx = lineArr.findIndex((l) => /N[úu]m\.?\s*(?:do\s*)?Documento/i.test(l));
+        if (labelIdx !== -1 && labelIdx + 1 < lineArr.length) {
+          const token = extractBoletoDocTokenFromString(lineArr[labelIdx + 1]);
+          if (token) {
+            documentNumberRaw = token;
+            break;
+          }
+        }
+      }
     }
 
     const parsedDoc = parseDocumentNumberToBaseNf(documentNumberRaw);
 
-    // 5) Data de Vencimento (first occurrence)
-    const dueMatch =
-      primaryHalf.match(/Vencimento\s*[:.]?\s*(\d{2}\/\d{2}\/\d{4})/i) ||
-      fullPage.match(/Vencimento\s*[:.]?\s*(\d{2}\/\d{2}\/\d{4})/i) ||
-      primaryHalf.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
-    let dueDate = dueMatch ? dueMatch[1] : '';
-    if (!dueDate) {
-      const dueLine = findLineValueAfterLabel(primaryLines, /Vencimento/i);
-      const m = dueLine?.match(/(\d{2}\/\d{2}\/\d{4})/);
-      if (m) dueDate = m[1];
+    // 5) Data de Vencimento (spatial below label first -> line regex -> primaryHalf fallback)
+    let dueDate = '';
+    const spatialDueCell =
+      extractSpatialFieldBelowLabel(primaryChunks, /(?:Data\s+de\s+)?Vencimento/i, {
+        minXOffset: 20,
+        maxXOffset: 110,
+      }) ||
+      extractSpatialFieldBelowLabel(page.chunks, /(?:Data\s+de\s+)?Vencimento/i, {
+        minXOffset: 20,
+        maxXOffset: 110,
+      });
+    const spatialDueMatch = spatialDueCell?.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+    if (spatialDueMatch) {
+      dueDate = spatialDueMatch[1];
     }
-    if (!dueDate) dueDate = '31/12/2099';
 
-    // 6) (=) Valor do Documento (first occurrence)
-    const amountMatch =
-      primaryHalf.match(/(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento\s*[:R$]*\s*([\d.]+,\d{2})/i) ||
-      fullPage.match(/(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento\s*[:R$]*\s*([\d.]+,\d{2})/i);
-    let amount = amountMatch ? parseBrazilianNumber(amountMatch[1]) : 0;
+    if (!dueDate) {
+      const dueInline =
+        primaryHalf.match(/Vencimento\s*[:.]?\s*(\d{2}\/\d{2}\/\d{4})/i) ||
+        fullPage.match(/Vencimento\s*[:.]?\s*(\d{2}\/\d{2}\/\d{4})/i);
+      if (dueInline) {
+        dueDate = dueInline[1];
+      } else {
+        const vIdx = primaryLines.findIndex((l) => /Vencimento/i.test(l));
+        if (vIdx !== -1 && vIdx + 1 < primaryLines.length) {
+          const dates = primaryLines[vIdx + 1].match(/\b(\d{2}\/\d{2}\/\d{4})\b/g);
+          if (dates && dates.length > 0) dueDate = dates[dates.length - 1];
+        }
+      }
+    }
+    if (!dueDate) {
+      const firstDate = primaryHalf.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+      dueDate = firstDate ? firstDate[1] : '31/12/2099';
+    }
+
+    // 6) (=) Valor do Documento (spatial below label first -> line fallback -> R$ fallback)
+    let amount = 0;
+    const spatialAmountCell =
+      extractSpatialFieldBelowLabel(primaryChunks, /(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento/i, {
+        minXOffset: 20,
+        maxXOffset: 120,
+      }) ||
+      extractSpatialFieldBelowLabel(page.chunks, /(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento/i, {
+        minXOffset: 20,
+        maxXOffset: 120,
+      });
+    const spatialAmountMatch = spatialAmountCell?.match(/([\d.]+,\d{2})/);
+    if (spatialAmountMatch) {
+      amount = parseBrazilianNumber(spatialAmountMatch[1]);
+    }
+
     if (!amount) {
-      const valLine = findLineValueAfterLabel(primaryLines, /(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento/i);
-      const m = valLine?.match(/([\d.]+,\d{2})/);
-      if (m) amount = parseBrazilianNumber(m[1]);
+      const amountInline =
+        primaryHalf.match(/(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento\s*[:R$]*\s*([\d.]+,\d{2})/i) ||
+        fullPage.match(/(?:\(=\)\s*)?Valor\s+(?:do\s+)?Documento\s*[:R$]*\s*([\d.]+,\d{2})/i);
+      if (amountInline) {
+        amount = parseBrazilianNumber(amountInline[1]);
+      } else {
+        const aIdx = primaryLines.findIndex((l) => /Valor\s+(?:do\s+)?Documento/i.test(l));
+        if (aIdx !== -1 && aIdx + 1 < primaryLines.length) {
+          const vals = primaryLines[aIdx + 1].match(/([\d.]+,\d{2})/g);
+          if (vals && vals.length > 0) amount = parseBrazilianNumber(vals[vals.length - 1]);
+        }
+      }
     }
     if (!amount) {
       const fallbackCurrency = primaryHalf.match(/R\$\s*([\d.]+,\d{2})/);
       if (fallbackCurrency) amount = parseBrazilianNumber(fallbackCurrency[1]);
     }
 
-    // 7) Optional Pedido, Nosso Número, Linha Digitável
+    // 7) Optional Pedido, Nosso Número (never capture date), Linha Digitável
     const pedidoMatch = fullPage.match(/(?:Num\.?\s*)?Pedido\s*[:#-]?\s*(\d+)/i);
-    const nossoNumMatch =
-      primaryHalf.match(/Nosso\s+N[úu]mero\s*[:.]?\s*([\d./-]{5,24})/i) ||
-      fullPage.match(/Nosso\s+N[úu]mero\s*[:.]?\s*([\d./-]{5,24})/i);
+    const spatialNosso =
+      extractSpatialFieldBelowLabel(primaryChunks, /Nosso\s+N[úu]mero/i, {
+        minXOffset: 20,
+        maxXOffset: 130,
+      }) ||
+      extractSpatialFieldBelowLabel(page.chunks, /Nosso\s+N[úu]mero/i, {
+        minXOffset: 20,
+        maxXOffset: 130,
+      });
+    let nossoNumero = spatialNosso?.match(/([\d.-]{8,24})/)?.[1];
+    if (!nossoNumero) {
+      const cleanNossoText = stripDatesYearsAndBarcodeNoise(primaryHalf);
+      const nossoMatch = cleanNossoText.match(/Nosso\s+N[úu]mero\s*[:.]?\s*([\d.-]{8,24})/i);
+      nossoNumero = nossoMatch?.[1];
+    }
+
     const linhaMatch = fullPage.match(
       /(\d{5}\.\d{5}\s+\d{5}\.\d{6}\s+\d{5}\.\d{6}\s+\d\s+\d{14})/,
     );
@@ -674,7 +932,7 @@ export async function parseBoletosPdf(
       dueDate,
       dueDateSortKey: parseBrDateToSortKey(dueDate),
       amount,
-      nossoNumero: nossoNumMatch?.[1],
+      nossoNumero,
       linhaDigitavel: linhaMatch?.[1],
       sourceFileId,
       sourceFileName,
@@ -1135,7 +1393,7 @@ function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {
 
 export async function exportReorderedBoletosPdf(
   records: InvoiceRecord[],
-  boletoFiles: UploadedBoletoFile[],
+  boletoFiles: UploadedPdfFile[],
 ): Promise<void> {
   const outDoc = await PDFDocument.create();
   const loadedBoletoDocs = new Map<string, PDFDocument>();
@@ -1168,8 +1426,7 @@ export async function exportReorderedBoletosPdf(
 export async function exportFinalInterleavedPdf(
   records: InvoiceRecord[],
   summary: AuditSummary,
-  nfSources: Partial<Record<'nf0202' | 'nf0301', ArrayBuffer>>,
-  boletoFiles: UploadedBoletoFile[],
+  allUploadedFiles: UploadedPdfFile[],
 ): Promise<void> {
   const outDoc = await PDFDocument.create();
   const fontRegular = await outDoc.embedFont(StandardFonts.Helvetica);
@@ -1179,38 +1436,28 @@ export async function exportFinalInterleavedPdf(
   // Page 1: Executive Audit Cover Sheet
   drawCoverPages(outDoc, fontRegular, fontBold, fontMono, records, summary);
 
-  // Load original NF source PDFs strictly for binary page cloning via copyPages
-  const loadedNfDocs: Partial<Record<FileSlotKey, PDFDocument>> = {};
-  for (const key of ['nf0202', 'nf0301'] as const) {
-    const bytes = nfSources[key];
-    if (bytes) {
-      loadedNfDocs[key] = await PDFDocument.load(bytes.slice(0), {
-        ignoreEncryption: true,
-      });
-    }
-  }
-
-  // Load every uploaded Boleto PDF into a lookup Map by sourceFileId
-  const loadedBoletoDocs = new Map<string, PDFDocument>();
-  for (const bf of boletoFiles) {
-    loadedBoletoDocs.set(
-      bf.id,
-      await PDFDocument.load(bf.rawBytes.slice(0), { ignoreEncryption: true }),
+  // Load every uploaded NF and Boleto PDF into a single lookup Map by fileId
+  // Strictly used for binary page cloning via pdfDoc.copyPages (preserving 100% original layout)
+  const loadedSourceDocs = new Map<string, PDFDocument>();
+  for (const file of allUploadedFiles) {
+    loadedSourceDocs.set(
+      file.id,
+      await PDFDocument.load(file.rawBytes.slice(0), { ignoreEncryption: true }),
     );
   }
 
   // Interleave in exact route order: binary-clone each NF page -> binary-clone each paired Boleto page
   for (const rec of records) {
-    const nfDoc = loadedNfDocs[rec.sourcePdfId];
-    if (nfDoc && rec.sourcePageIndices.length > 0) {
-      for (const pageIndex of rec.sourcePageIndices) {
-        const [copiedNfPage] = await outDoc.copyPages(nfDoc, [pageIndex]);
+    for (const sp of rec.sourcePages) {
+      const nfDoc = loadedSourceDocs.get(sp.fileId);
+      if (nfDoc) {
+        const [copiedNfPage] = await outDoc.copyPages(nfDoc, [sp.pageIndex]);
         outDoc.addPage(copiedNfPage);
       }
     }
 
     for (const bol of rec.boletos) {
-      const bolDoc = loadedBoletoDocs.get(bol.sourceFileId);
+      const bolDoc = loadedSourceDocs.get(bol.sourceFileId);
       if (bolDoc) {
         const [copiedBol] = await outDoc.copyPages(bolDoc, [bol.sourcePageIndex]);
         outDoc.addPage(copiedBol);

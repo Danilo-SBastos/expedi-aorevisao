@@ -9,6 +9,7 @@ import {
   formatCurrencyBRL,
   normalizeDigits,
   normalizeTextUpper,
+  padNf,
 } from './formatters';
 
 interface CfopAuditResult {
@@ -195,6 +196,31 @@ export function getRecordFilterCategory(record: InvoiceRecord): Exclude<AuditFil
   return 'no-boleto';
 }
 
+function extractNfTokensFromBoletoRawText(
+  rawText: string,
+): Array<{ raw: string; nfBase: string; installmentNumber?: number }> {
+  // Remove dates (DD/MM/YYYY, DD/MM/YY), 4-digit years (2025, 2026, 2027), and dotted barcode blocks
+  const cleaned = rawText
+    .replace(/\b\d{2}\/\d{2}\/\d{4}\b/g, ' ')
+    .replace(/\b\d{2}\/\d{2}\/\d{2}\b/g, ' ')
+    .replace(/\b(?:19|20)\d{2}\b/g, ' ')
+    .replace(/\b\d{5}\.\d{5,6}\b/g, ' ');
+
+  const tokens: Array<{ raw: string; nfBase: string; installmentNumber?: number }> = [];
+  const regex = /(?<!\d)(\d{5,9})(?:\s*[/-]\s*(\d{1,2}))?(?![\d.])/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(cleaned)) !== null) {
+    const nfDigits = match[1];
+    const parcelNum = match[2] ? Number(match[2]) : undefined;
+    tokens.push({
+      raw: match[2] ? `${nfDigits}/${match[2]}` : nfDigits,
+      nfBase: normalizeDigits(nfDigits),
+      installmentNumber: parcelNum,
+    });
+  }
+  return tokens;
+}
+
 export function pairInvoicesWithBoletos(
   rawInvoices: InvoiceRecord[],
   rawBoletos: BoletoItem[],
@@ -206,8 +232,10 @@ export function pairInvoicesWithBoletos(
   ];
 
   const usedBoletoIds = new Set<string>();
+  const matchedByInvoiceId = new Map<string, BoletoItem[]>();
 
-  const pairedInvoices = orderedInvoices.map((inv, idx) => {
+  // Pass 1: Primary exact match by Núm. do documento (or Pedido) + Beneficiário/Pagador verification
+  for (const inv of orderedInvoices) {
     const invNfNorm = inv.nfNormalized || normalizeDigits(inv.nfNumber);
     const invPedNorm = normalizeDigits(inv.pedido);
 
@@ -229,11 +257,8 @@ export function pairInvoicesWithBoletos(
 
       if (!nfMatches && !pedMatches) return false;
 
-      // 4) If both payer CNPJ and customer CNPJ are known, prefer strict CNPJ agreement
-      //    when multiple NFs could share a base number across companies
+      // 4) Strict payer CNPJ validation
       if (b.payerCnpj && inv.customerCnpjDigits && b.payerCnpj !== inv.customerCnpjDigits) {
-        // Only reject here if beneficiary CNPJ wasn't verified; if issuer+NF matched, allow
-        // rebuildInvoiceDivergences to flag the CNPJ mismatch clearly for audit!
         return Boolean(b.beneficiaryCnpj && inv.issuerCnpj && b.beneficiaryCnpj === inv.issuerCnpj);
       }
 
@@ -241,6 +266,46 @@ export function pairInvoicesWithBoletos(
     });
 
     matched.forEach((b) => usedBoletoIds.add(b.id));
+    matchedByInvoiceId.set(inv.id, matched);
+  }
+
+  // Pass 2: Safe fallback for scrambled tabular PDFs
+  // Locate 5-9 digit NF number anywhere in the boleto page when Beneficiário CNPJ AND Pagador CPF/CNPJ match identically
+  for (const boleto of rawBoletos) {
+    if (usedBoletoIds.has(boleto.id)) continue;
+    if (!boleto.beneficiaryCnpj || !boleto.payerCnpj) continue;
+
+    const pageTokens = extractNfTokensFromBoletoRawText(boleto.rawText);
+    if (pageTokens.length === 0) continue;
+
+    const candidateInv = orderedInvoices.find((inv) => {
+      if (inv.isBonificacao) return false;
+      if (inv.issuerCnpj !== boleto.beneficiaryCnpj) return false;
+      if (inv.customerCnpjDigits !== boleto.payerCnpj) return false;
+      const invNfNorm = inv.nfNormalized || normalizeDigits(inv.nfNumber);
+      return Boolean(invNfNorm && pageTokens.some((t) => t.nfBase === invNfNorm));
+    });
+
+    if (candidateInv) {
+      const invNfNorm = candidateInv.nfNormalized || normalizeDigits(candidateInv.nfNumber);
+      const matchedToken = pageTokens.find((t) => t.nfBase === invNfNorm);
+      const enrichedBoleto: BoletoItem = {
+        ...boleto,
+        nfBaseNumber: invNfNorm,
+        nfNumber: padNf(candidateInv.nfNumber),
+        documentNumberRaw:
+          boleto.nfBaseNumber || !matchedToken ? boleto.documentNumberRaw : matchedToken.raw,
+        installmentNumber: boleto.installmentNumber ?? matchedToken?.installmentNumber,
+      };
+      const existingList = matchedByInvoiceId.get(candidateInv.id) ?? [];
+      existingList.push(enrichedBoleto);
+      matchedByInvoiceId.set(candidateInv.id, existingList);
+      usedBoletoIds.add(boleto.id);
+    }
+  }
+
+  const pairedInvoices = orderedInvoices.map((inv, idx) => {
+    const matched = matchedByInvoiceId.get(inv.id) ?? [];
     const sortedMatched = sortAndLabelBoletos(matched);
 
     return rebuildInvoiceDivergences({

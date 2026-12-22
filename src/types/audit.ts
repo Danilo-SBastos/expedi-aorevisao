@@ -69,6 +69,12 @@ export interface BoletoItem {
   rawText: string;
 }
 
+export interface InvoiceSourcePage {
+  fileId: string;
+  fileName: string;
+  pageIndex: number; // 0-indexed page in that specific PDF
+}
+
 export interface InvoiceRecord {
   id: string;
   orderIndex: number; // 1-based route order
@@ -96,28 +102,22 @@ export interface InvoiceRecord {
   volumes: number;
   declaredDuplicates: DeclaredDuplicate[];
   boletos: BoletoItem[];
-  sourcePageIndices: number[]; // All sequential pages of this NF (e.g. [0, 1] for FOLHA 01/02 & 02/02)
+  sourcePages: InvoiceSourcePage[]; // Ordered source PDF + page index per sheet
+  sourcePageIndices: number[]; // Convenience array of page indices
   sourcePdfId: FileSlotKey;
-  rawTextPages: Array<{ pageNumber: number; text: string }>;
+  rawTextPages: Array<{ pageNumber: number; fileName: string; text: string }>;
   notes?: string;
   divergenceReasons: string[];
   status: InvoiceStatus;
 }
 
-export interface UploadedSlotFile {
+export interface UploadedPdfFile {
+  id: string;
   slot: FileSlotKey;
   fileName: string;
   fileSizeBytes: number;
   pageCount: number;
-  rawBytes: ArrayBuffer;
-  uploadedAt: string;
-}
-
-export interface UploadedBoletoFile {
-  id: string;
-  fileName: string;
-  fileSizeBytes: number;
-  pageCount: number;
+  detectedItemCount: number; // Logical NFs identified (for NF slots) or pages/titles (for boletos)
   rawBytes: ArrayBuffer;
   uploadedAt: string;
 }

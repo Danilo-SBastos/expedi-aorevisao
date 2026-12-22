@@ -33,7 +33,9 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
    - **Regra Obrigatória (Cópia para Cobertura):** Todo pedido/nota identificado com o CNPJ da Empresa `0301` DEVE gerar alerta destacado na tela e na Folha de Rosto do PDF final instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
 
 ## 3. Regras de Leitura das Notas Fiscais (DANFE TOTVS)
-- **Agrupamento Multi-Página:** Notas fiscais frequentemente possuem `FOLHA 01/02` e `FOLHA 02/02` (ou mais). Agrupar todas as folhas sequenciais que compartilham o mesmo **Número da NF** (`Ν. 000375360`) e **Chave de Acesso** em um único registro lógico de NF. Os boletos pareados devem ser inseridos **sempre após a última folha** da respectiva NF.
+- **Suporte Universal a Múltiplos Arquivos PDF (`multiple`):** Todos os cards de upload (Notas Fiscais Empresa `0202`, Notas Fiscais Empresa `0301` e Boletos Consolidados) aceitam múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando arquivos em sequência sem duplicar arquivos com mesmo nome e tamanho.
+- **Rastreamento por Arquivo de Origem (`fileIndex` + `pageIndex`):** Nos cards de Notas Fiscais (`0202` e `0301`), percorrer todos os arquivos na ordem recebida e todas as suas páginas, armazenando em cada folha de NF a referência exata do arquivo PDF de origem (`sourceFileId`) e o índice da página (`pageIndex`) para clonagem binária via `pdf-lib` (`copyPages`).
+- **Agrupamento Multi-Página:** Notas fiscais frequentemente possuem `FOLHA 01/02` e `FOLHA 02/02` (ou mais). Agrupar todas as folhas sequenciais que compartilham o mesmo **Número da NF** (`Ν. 000375360`) e **Chave de Acesso** em um único registro lógico de NF, inclusive quando houver múltiplos PDFs no mesmo card. Os boletos pareados devem ser inseridos **sempre após a última folha** da respectiva NF.
 - **Campos Extraídos por NF:**
   - Número da NF (9 dígitos, normalizar para comparação sem zeros à esquerda, mantendo o formato original para exibição).
   - CNPJ Emitente e Destinatário (normalizar apenas dígitos para cruzamento).
@@ -52,9 +54,10 @@ Validar cada item/nota contra a tabela oficial da operação:
 - **Pool Unificado de Páginas (`fileIndex` + `pageIndex`):** O leitor itera por todos os arquivos PDF de boletos carregados e processa cada arquivo página por página, armazenando em cada boleto a referência exata do arquivo de origem (`sourceFileId`) e o índice da página (`sourcePageIndex`).
 - **1 Página A4 = 1 Único Boleto:** O layout do boleto contém duas vias na mesma folha (*Recibo do Pagador* na metade superior e *Ficha de Compensação* na metade inferior). O parser DEVE extrair apenas a primeira ocorrência de cada página para não duplicar títulos.
 - **Campos Extraídos por Boleto:**
-  - `Núm. do documento`: Ex. `000375361` ou `000375361/1` (extrair o número base da NF removendo sufixos de parcela e zeros à esquerda).
+  - `Núm. do documento`: Sequências de **5 a 9 dígitos** (ex.: `000375361`, `000375361/1`, `000375361/01`, `000375361-1`), ignorando obrigatoriamente datas (`DD/MM/YYYY`) e anos (`2025`, `2026`, `2027`) para nunca confundir com a `Data do documento`.
+  - **Fallback Seguro de Pareamento Tabular:** Caso a posição do rótulo `Núm. do documento` esteja embaralhada no PDF, localizar no texto da página do boleto o número de 5 a 9 dígitos correspondente ao `numeroNF` das notas carregadas que tenha o mesmo **CNPJ Beneficiário + CPF/CNPJ Pagador** (normalizados apenas dígitos).
   - `Beneficiário CNPJ`: Para distinguir `0202` (`08683964000274`) de `0301` (`33240107000166`).
-  - `Pagador CPF/CNPJ`: Apenas dígitos (`04641376016059`).
+  - `Pagador CPF/CNPJ`: Apenas dígitos (suportando com ou sem máscara de pontuação, ex.: `04641376016059`).
   - `Data de Vencimento` (`DD/MM/AAAA`) e `(=) Valor do Documento`.
 - **Ordenação Cronológica de Parcelas (`1 NF -> N Boletos`):** Quando uma NF possuir 2 ou 3 boletos, vinculá-los todos à NF e ordená-los rigorosamente pela **Data de Vencimento** (mais próxima primeiro), usando o sufixo da parcela (`1/3`, `2/3`, `3/3`) como desempate.
 - **Validação de Espelho Cadastral e Financeira:**

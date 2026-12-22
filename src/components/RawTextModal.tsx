@@ -28,7 +28,7 @@ export function RawTextModal({ record, onClose }: RawTextModalProps) {
   if (!record) return null;
 
   const nfCombinedText = record.rawTextPages
-    .map((p) => `===== FOLHA PDF PÁGINA ${p.pageNumber} =====\n${p.text}`)
+    .map((p) => `===== FOLHA PDF PÁGINA ${p.pageNumber} (${p.fileName}) =====\n${p.text}`)
     .join('\n\n');
 
   const boletosCombinedText =
