@@ -113,9 +113,6 @@ export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['statu
   if (record.divergenceReasons.length > 0) {
     return 'divergencia';
   }
-  if (isMissingBoletoRecord(record)) {
-    return 'divergencia';
-  }
   if (record.requiresCoverageCopy) {
     return 'cobertura';
   }
@@ -133,29 +130,13 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
   if (!record.isBonificacao) {
     const requiredDuplicates = getBoletoRequiredDuplicates(record);
 
-    if (
-      (record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh') &&
-      record.boletos.length === 0
-    ) {
-      // Rede Supermercados BH (todas as filiais/CNPJs): boleto dispensado na conferência e impressão
-    } else if (record.boletos.length === 0) {
-      if (requiredDuplicates.length > 0) {
-        // Caso 4: apenas exige boleto quando há duplicata(s) com prazo >= 2 dias em FATURA/DUPLICATAS
-        reasons.push(
-          `Exige Boleto (${record.cfop || 'NF'}): ${requiredDuplicates.length} duplicata(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS, mas nenhum boleto encontrado nos PDFs.`,
-        );
-      }
-      // Casos 2 e 3: FATURA/DUPLICATAS vazio ou vencimento <= 1 dia (À Vista / Entrega D+1 / Cond. BON), sem divergência
-    } else {
-      if (requiredDuplicates.length > 1 && record.boletos.length < requiredDuplicates.length) {
-        reasons.push(
-          `Parcelas incompletas: DANFE declara ${requiredDuplicates.length} duplicata(s) com prazo ≥ 2 dias, mas apenas ${record.boletos.length} boleto(s) encontrado(s).`,
-        );
-      }
-
+    if (record.boletos.length > 0) {
       const sumBoletos = record.boletos.reduce((acc, b) => acc + b.amount, 0);
       const diff = sumBoletos - record.value;
-      if (record.value > 0 && Math.abs(diff) > 0.02) {
+      // Quando há menos boletos que parcelas >= 2 dias, pode ser pagamento misto/Depósito/Cheque (conferência âmbar, não erro bloqueante)
+      const allRequiredAttached =
+        requiredDuplicates.length <= 1 || record.boletos.length >= requiredDuplicates.length;
+      if (record.value > 0 && Math.abs(diff) > 0.02 && allRequiredAttached) {
         reasons.push(
           `Soma dos boletos (${formatCurrencyBRL(sumBoletos)}) difere do valor da NF (${formatCurrencyBRL(record.value)}): ${diff > 0 ? '+' : ''}${formatCurrencyBRL(diff)}.`,
         );

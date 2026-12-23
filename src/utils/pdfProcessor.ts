@@ -12,7 +12,11 @@ import {
   type PaymentCondition,
   type UploadedPdfFile,
 } from '../types/audit';
-import { validateCfopAndNatureza } from './auditEngine';
+import {
+  getBoletoRequiredDuplicates,
+  isMissingBoletoRecord,
+  validateCfopAndNatureza,
+} from './auditEngine';
 import {
   diffDaysBetweenBrDates,
   formatCnpjOrCpf,
@@ -1363,15 +1367,20 @@ function drawCoverPages(
     cursorY -= covBoxH + 10;
   }
 
-  // Missing Boleto Critical Alert Banner (Exige Boleto sem título encontrado)
+  // Soft Amber Conference Reminder (Notas a Prazo Sem Boleto Anexo — Depósito/Cheque ou Boleto Faltante)
   if (summary.missingBoletoRecords.length > 0) {
     const missingList = summary.missingBoletoRecords
-      .map(
-        (r) =>
-          `Pedido ${r.pedido} (NF ${r.nfNumber} - ${r.customerName} - ${formatCurrencyBRL(r.value)})`,
-      )
+      .map((r) => {
+        const dueDates = getBoletoRequiredDuplicates(r)
+          .map((d) => d.dueDate)
+          .filter(Boolean);
+        const dueText = dueDates.length > 0 ? dueDates.join(', ') : 'N/D';
+        return `Pedido ${r.pedido} (NF ${r.nfNumber} - ${r.customerName} - Venc. ${dueText} - ${formatCurrencyBRL(r.value)})`;
+      })
       .join('; ');
-    const fullMissingMsg = sanitizePdfText(missingList);
+    const fullMissingMsg = sanitizePdfText(
+      `Verifique se o pagamento e via Deposito/Cheque ou se faltou baixar o boleto: ${missingList}`,
+    );
 
     const wrappedMissing: string[] = [];
     let currentMissingLine = '';
@@ -1397,29 +1406,29 @@ function drawCoverPages(
       y: cursorY - missingBoxH,
       width: width - margin * 2,
       height: missingBoxH,
-      color: rgb(0.996, 0.949, 0.949),
-      borderColor: rgb(0.996, 0.792, 0.792),
-      borderWidth: 1,
+      color: rgb(1.0, 0.98, 0.914),
+      borderColor: rgb(0.984, 0.824, 0.486),
+      borderWidth: 0.9,
     });
     page.drawText(
       sanitizePdfText(
-        `ATENCAO - NOTAS COM PAGAMENTO EM BOLETO SEM TITULO ENCONTRADO (${summary.missingBoletoRecords.length} ${summary.missingBoletoRecords.length === 1 ? 'NOTA' : 'NOTAS'})`,
+        `CONFERENCIA DE PAGAMENTO A PRAZO - NOTAS SEM BOLETO ANEXO (${summary.missingBoletoRecords.length} ${summary.missingBoletoRecords.length === 1 ? 'NOTA' : 'NOTAS'})`,
       ),
       {
         x: margin + 10,
         y: cursorY - 14,
         size: 7.4,
         font: fontBold,
-        color: rgb(0.6, 0.106, 0.106),
+        color: rgb(0.573, 0.251, 0.055),
       },
     );
     wrappedMissing.forEach((lineText, idx) => {
       page.drawText(lineText, {
         x: margin + 10,
         y: cursorY - 27 - idx * 11,
-        size: 7.4,
+        size: 7.2,
         font: fontRegular,
-        color: rgb(0.6, 0.106, 0.106),
+        color: rgb(0.573, 0.251, 0.055),
       });
     });
     cursorY -= missingBoxH + 10;
@@ -1609,6 +1618,7 @@ function drawCoverPages(
       color: rowTextColor,
     });
 
+    const isConferenceNote = rec.status !== 'divergencia' && isMissingBoletoRecord(rec);
     const bolSummary =
       rec.status === 'divergencia'
         ? 'DIVERGENCIA'
@@ -1616,13 +1626,15 @@ function drawCoverPages(
           ? `OK (Bonif. ${rec.cfop || '5910'})`
           : rec.isBoletoExemptBh
             ? 'OK - Dispensado (Rede BH)'
-            : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
-              ? 'Sem Boleto (A Vista/D+1)'
-              : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
-                ? 'Sem Boleto (A Vista/BON)'
-                : rec.boletos.length === 1
-                  ? `1x ${rec.boletos[0].dueDate}`
-                  : `${rec.boletos.length} parcelas`;
+            : isConferenceNote
+              ? 'Conferir (Dep./Cheq. ou Bol.)'
+              : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
+                ? 'Sem Boleto (A Vista/D+1)'
+                : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
+                  ? 'Sem Boleto (A Vista/BON)'
+                  : rec.boletos.length === 1
+                    ? `1x ${rec.boletos[0].dueDate}`
+                    : `${rec.boletos.length} parcelas`;
 
     page.drawText(sanitizePdfText(bolSummary), {
       x: margin + 428,
@@ -1632,11 +1644,13 @@ function drawCoverPages(
       color:
         rec.status === 'divergencia'
           ? rgb(0.86, 0.15, 0.15)
-          : rec.isBonificacao ||
-              (rec.boletos.length === 0 &&
-                (rec.paymentCondition === 'avista_d1' || rec.declaredDuplicates.length === 0))
-            ? rgb(0.39, 0.45, 0.55)
-            : rgb(0.02, 0.52, 0.36),
+          : isConferenceNote
+            ? rgb(0.68, 0.37, 0.02)
+            : rec.isBonificacao ||
+                (rec.boletos.length === 0 &&
+                  (rec.paymentCondition === 'avista_d1' || rec.declaredDuplicates.length === 0))
+              ? rgb(0.39, 0.45, 0.55)
+              : rgb(0.02, 0.52, 0.36),
     });
 
     page.drawLine({

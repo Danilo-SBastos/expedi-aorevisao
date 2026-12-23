@@ -8,6 +8,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { COMPANY_CONFIG, type AuditSummary, type InvoiceRecord } from '../types/audit';
+import { getBoletoRequiredDuplicates } from '../utils/auditEngine';
 import { formatCurrencyBRL, formatWeightKg } from '../utils/formatters';
 
 interface ExecutiveSummarySectionProps {
@@ -142,40 +143,49 @@ export function ExecutiveSummarySection({
 
       {/* Stacked Callout Banners */}
       <div className="flex flex-col gap-2.5">
-        {/* Critical Red Banner: Notas com Pagamento em Boleto Sem Título Encontrado */}
+        {/* Soft Amber Informational Panel: Conferência de Pagamento a Prazo — Notas Sem Boleto Anexo */}
         {summary.missingBoletoRecords.length > 0 && (
           <div
-            role="alert"
-            className="bg-error-container border border-error-border rounded-xl p-4 flex items-start gap-3"
+            role="status"
+            className="bg-warning-container/70 border border-warning-border rounded-xl p-4 flex items-start gap-3"
           >
-            <AlertTriangle
-              className="w-[22px] h-[22px] text-error shrink-0 mt-0.5"
+            <AlertCircle
+              className="w-[22px] h-[22px] text-warning shrink-0 mt-0.5"
               aria-hidden="true"
             />
             <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-              <h3 className="font-title text-[15px] leading-5 font-semibold text-on-error-container">
-                Atenção — Notas com Pagamento em Boleto Sem Título Encontrado (
+              <h3 className="font-title text-[15px] leading-5 font-semibold text-on-warning-container">
+                Conferência de Pagamento a Prazo — Notas Sem Boleto Anexo (
                 {summary.missingBoletoRecords.length}{' '}
                 {summary.missingBoletoRecords.length === 1 ? 'nota' : 'notas'})
               </h3>
-              <ul className="flex flex-wrap gap-2">
-                {summary.missingBoletoRecords.map((rec) => (
-                  <li key={rec.id}>
-                    <button
-                      type="button"
-                      onClick={() => onLocateRecord(rec)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-card/90 border border-error-border text-on-error-container font-body text-[13px] leading-5 font-semibold hover:bg-surface-card hover:underline cursor-pointer text-left tabular-nums"
-                    >
-                      <span>
-                        Pedido {rec.pedido} (NF {rec.nfNumber} — {rec.customerName} •{' '}
-                        {formatCurrencyBRL(rec.value)})
-                        {rec.boletos.length > 0 && rec.declaredDuplicates.length > 1
-                          ? ` • ${rec.boletos.length}/${rec.declaredDuplicates.length} parc.`
-                          : ''}
-                      </span>
-                    </button>
-                  </li>
-                ))}
+              <p className="font-body text-[13px] leading-[18px] text-on-warning-container">
+                Verifique se o pagamento é via Depósito/Cheque ou se faltou baixar o boleto:
+              </p>
+              <ul className="flex flex-wrap gap-2 pt-0.5">
+                {summary.missingBoletoRecords.map((rec) => {
+                  const dueDates = getBoletoRequiredDuplicates(rec)
+                    .map((d) => d.dueDate)
+                    .filter(Boolean);
+                  const dueDateText = dueDates.length > 0 ? dueDates.join(', ') : 'N/D';
+                  return (
+                    <li key={rec.id}>
+                      <button
+                        type="button"
+                        onClick={() => onLocateRecord(rec)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-card/90 border border-warning-border text-on-warning-container font-body text-[13px] leading-5 font-semibold hover:bg-surface-card hover:underline cursor-pointer text-left tabular-nums"
+                      >
+                        <span>
+                          Pedido {rec.pedido} (NF {rec.nfNumber} — {rec.customerName} • Venc.{' '}
+                          {dueDateText} • {formatCurrencyBRL(rec.value)})
+                          {rec.boletos.length > 0 && dueDates.length > 1
+                            ? ` • ${rec.boletos.length}/${dueDates.length} parc.`
+                            : ''}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           </div>

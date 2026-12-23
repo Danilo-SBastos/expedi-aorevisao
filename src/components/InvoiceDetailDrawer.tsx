@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { COMPANY_CONFIG, type BoletoItem, type InvoiceRecord } from '../types/audit';
-import { getBoletoRequiredDuplicates } from '../utils/auditEngine';
+import { getBoletoRequiredDuplicates, isMissingBoletoRecord } from '../utils/auditEngine';
 import { formatCurrencyBRL, formatOrderNumber, formatWeightKg } from '../utils/formatters';
 
 interface InvoiceDetailDrawerProps {
@@ -303,16 +303,28 @@ export function InvoiceDetailDrawer({
             </div>
 
             {record.boletos.length === 0 ? (
-              <div className="p-4 rounded-xl border border-dashed border-outline-strong bg-surface text-center">
-                <p className="font-body text-[13px] text-on-surface-muted">
+              <div
+                className={`p-4 rounded-xl border text-center ${
+                  isMissingBoletoRecord(record)
+                    ? 'border-warning-border bg-warning-container/45'
+                    : 'border-dashed border-outline-strong bg-surface'
+                }`}
+              >
+                <p
+                  className={`font-body text-[13px] ${
+                    isMissingBoletoRecord(record)
+                      ? 'text-on-warning-container font-medium'
+                      : 'text-on-surface-muted'
+                  }`}
+                >
                   {record.isBonificacao
                     ? `Nota de bonificação (CFOP ${record.cfop || '5910'}) isenta de cobrança bancária — Bonificação (Isento).`
                     : record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh'
-                      ? 'OK • Boleto Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera divergência.'
+                      ? 'OK • Boleto Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera aviso.'
                       : record.paymentCondition === 'avista_d1'
                         ? `Sem Boleto (À Vista / Entrega D+1) — parcela declarada com vencimento até 1 dia após a emissão (${record.issueDate}). Não exige boleto bancário e não gera divergência.`
                         : getBoletoRequiredDuplicates(record).length > 0
-                          ? 'Exige Boleto — possui duplicata(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS, mas nenhum título correspondente foi encontrado nos PDFs enviados.'
+                          ? 'Sem Boleto Anexo (Conferir: Depósito/Cheque ou Boleto Faltante) — parcela(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS sem título localizado nos PDFs enviados. Verifique se o pagamento é via Depósito/Cheque ou se faltou baixar o boleto.'
                           : `Sem Boleto (À Vista / Cond. BON / Sem Título) — quadro FATURA/DUPLICATAS vazio${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Não exige boleto e não gera divergência.`}
                 </p>
               </div>
