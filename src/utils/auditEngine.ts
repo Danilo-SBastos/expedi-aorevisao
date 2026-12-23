@@ -86,23 +86,21 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
 }
 
 export function isMissingBoletoRecord(record: InvoiceRecord): boolean {
-  if (record.isBonificacao || record.isBoletoExemptBh) return false;
-  if (record.paymentCondition !== 'boleto') return false;
-  const expectedInstallments = Math.max(1, record.declaredDuplicates.length);
-  return record.boletos.length < expectedInstallments;
+  if (
+    record.isBonificacao ||
+    record.isBoletoExemptBh ||
+    record.paymentCondition === 'dispensado_bh'
+  ) {
+    return false;
+  }
+  if (record.declaredDuplicates.length === 0) {
+    return false;
+  }
+  return record.boletos.length < record.declaredDuplicates.length;
 }
 
 export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['status'] {
   if (record.divergenceReasons.length > 0) {
-    return 'divergencia';
-  }
-  if (
-    !record.isBonificacao &&
-    !record.isBoletoExemptBh &&
-    record.paymentCondition !== 'dispensado_bh' &&
-    record.paymentCondition !== 'avista_pix' &&
-    record.boletos.length === 0
-  ) {
     return 'divergencia';
   }
   if (isMissingBoletoRecord(record)) {
@@ -129,23 +127,15 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
     ) {
       // Rede Supermercados BH (todas as filiais/CNPJs): boleto dispensado na conferência e impressão
     } else if (record.boletos.length === 0) {
-      if (record.paymentCondition === 'avista_pix') {
-        // Caso 3: Pagamento À Vista / Depósito / PIX — dispensado de boleto bancário (sem divergência)
-      } else if (record.paymentCondition === 'boleto' || record.declaredDuplicates.length > 0) {
-        // Caso 1: Exige Boleto (possui duplicatas declaradas na fatura, mas nenhum boleto encontrado)
-        const dupCount = Math.max(1, record.declaredDuplicates.length);
+      if (record.declaredDuplicates.length > 0) {
+        // Apenas exige boleto quando há duplicata(s) declarada(s) em FATURA/DUPLICATAS
         reasons.push(
-          `Exige Boleto (${record.cfop || 'NF'}): ${dupCount} duplicata(s) declarada(s), mas nenhum boleto encontrado nos PDFs.`,
-        );
-      } else {
-        // Caso 4: Venda sem duplicata e sem identificação à vista/depósito/PIX
-        reasons.push(
-          'Conferir Pagamento (Sem Duplicata) — venda sem duplicata e sem condição à vista/depósito identificada.',
+          `Exige Boleto (${record.cfop || 'NF'}): ${record.declaredDuplicates.length} duplicata(s) declarada(s) em FATURA/DUPLICATAS, mas nenhum boleto encontrado nos PDFs.`,
         );
       }
+      // Quadro FATURA/DUPLICATAS vazio = Sem Boleto (À Vista / Cond. BON / Sem Título), sem divergência
     } else {
       if (
-        record.paymentCondition === 'boleto' &&
         record.declaredDuplicates.length > 1 &&
         record.boletos.length < record.declaredDuplicates.length
       ) {
@@ -239,7 +229,8 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
         (record.isBonificacao ||
           record.isBoletoExemptBh ||
           record.paymentCondition === 'dispensado_bh' ||
-          record.paymentCondition === 'avista_pix')
+          record.paymentCondition === 'avista_pix' ||
+          record.declaredDuplicates.length === 0)
       );
     default:
       return true;
@@ -409,7 +400,8 @@ export function computeAuditSummary(
     (r) =>
       !r.isBonificacao &&
       !r.isBoletoExemptBh &&
-      (r.paymentCondition !== 'avista_pix' || r.boletos.length > 0),
+      r.paymentCondition !== 'dispensado_bh' &&
+      (r.declaredDuplicates.length > 0 || r.boletos.length > 0),
   ).length;
   const pairedNfsCount = records.filter(
     (r) => !r.isBonificacao && !r.isBoletoExemptBh && r.boletos.length > 0,

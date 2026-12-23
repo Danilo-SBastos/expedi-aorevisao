@@ -308,11 +308,9 @@ export function InvoiceDetailDrawer({
                     ? `Nota de bonificação (CFOP ${record.cfop || '5910'}) isenta de cobrança bancária — Bonificação (Isento).`
                     : record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh'
                       ? 'Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera divergência.'
-                      : record.paymentCondition === 'avista_pix'
-                        ? `Sem Boleto (À Vista / Depósito / PIX)${record.paymentTermMatched ? ` — termo identificado na DANFE: "${record.paymentTermMatched}"` : ''}. Dispensado de boleto bancário.`
-                        : record.paymentCondition === 'boleto'
-                          ? 'Exige Boleto — nenhum título correspondente foi encontrado nos PDFs enviados.'
-                          : 'Conferir Pagamento (Sem Duplicata) — venda sem duplicata declarada e sem condição à vista/PIX identificada.'}
+                      : record.declaredDuplicates.length > 0
+                        ? 'Exige Boleto — possui duplicata(s) em FATURA/DUPLICATAS, mas nenhum título correspondente foi encontrado nos PDFs enviados.'
+                        : `Sem Boleto (À Vista / Cond. BON / Sem Título) — quadro FATURA/DUPLICATAS vazio${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Não exige boleto e não gera divergência.`}
                 </p>
               </div>
             ) : (
