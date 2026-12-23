@@ -26,9 +26,10 @@ import {
   exportFinalInterleavedPdf,
   exportReorderedBoletosPdf,
   inspectUploadedPdfFile,
-  parseBoletosPdf,
+  parseBoletoPdfFiles,
   parseInvoicePdfFiles,
   revokeAllDownloadUrls,
+  yieldToMainThread,
 } from './utils/pdfProcessor';
 
 type ToastKind = 'success' | 'error' | 'info';
@@ -51,9 +52,6 @@ const SLOT_LABEL: Record<FileSlotKey, string> = {
   boletos: 'Boletos',
 };
 
-const MAX_PDF_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB per file
-const MAX_FILES_PER_BATCH = 40;
-const MAX_FILES_PER_SLOT = 60;
 const ACTION_COOLDOWN_MS = 2000;
 
 /** Validates %PDF- binary magic header (0x25 0x50 0x44 0x46 0x2D) before parsing */
@@ -84,6 +82,8 @@ export default function App() {
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
 
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isAddingFiles, setIsAddingFiles] = useState(false);
+  const [processingStatus, setProcessingStatus] = useState<string | null>(null);
   const [isProcessCooldown, setIsProcessCooldown] = useState(false);
   const [isExportingBoletos, setIsExportingBoletos] = useState(false);
   const [isExportingFinal, setIsExportingFinal] = useState(false);
@@ -178,34 +178,18 @@ export default function App() {
     if (honeypotValue.trim().length > 0) return;
 
     const existingFiles = filesBySlot[slot];
-    const remainingSlotCapacity = Math.max(0, MAX_FILES_PER_SLOT - existingFiles.length);
-    if (remainingSlotCapacity === 0) {
-      showToast(
-        'error',
-        `Limite máximo de ${MAX_FILES_PER_SLOT} arquivos em ${SLOT_LABEL[slot]} atingido.`,
-      );
-      return;
-    }
-
     const existingKeys = new Set(existingFiles.map((f) => `${f.fileName}::${f.fileSizeBytes}`));
     const uniqueIncoming: File[] = [];
     let duplicateCount = 0;
 
-    for (const file of selectedFiles.slice(0, MAX_FILES_PER_BATCH)) {
+    for (const file of selectedFiles) {
       const key = `${file.name}::${file.size}`;
       if (existingKeys.has(key)) {
         duplicateCount += 1;
-      } else if (uniqueIncoming.length < remainingSlotCapacity) {
+      } else {
         existingKeys.add(key);
         uniqueIncoming.push(file);
       }
-    }
-
-    if (selectedFiles.length > MAX_FILES_PER_BATCH) {
-      showToast(
-        'info',
-        `Lote limitado a ${MAX_FILES_PER_BATCH} arquivos por vez por segurança. Os demais foram ignorados.`,
-      );
     }
 
     if (uniqueIncoming.length === 0) {
@@ -222,35 +206,52 @@ export default function App() {
 
     const addedEntries: UploadedPdfFile[] = [];
     let failedCount = 0;
-    let invalidSecurityCount = 0;
+    let invalidSignatureCount = 0;
 
-    for (const file of uniqueIncoming) {
-      if (file.size <= 0 || file.size > MAX_PDF_FILE_SIZE_BYTES) {
-        invalidSecurityCount += 1;
-        continue;
-      }
+    setIsAddingFiles(true);
+    try {
+      for (let i = 0; i < uniqueIncoming.length; i += 1) {
+        const file = uniqueIncoming[i];
+        if (uniqueIncoming.length > 3) {
+          setProcessingStatus(
+            `Validando ${SLOT_LABEL[slot]} (${i + 1}/${uniqueIncoming.length})...`,
+          );
+        }
 
-      try {
-        const rawBytes = await file.arrayBuffer();
-        if (!hasValidPdfMagicBytes(rawBytes)) {
-          invalidSecurityCount += 1;
+        if (file.size <= 0) {
+          invalidSignatureCount += 1;
           continue;
         }
 
-        const { pageCount, detectedItemCount } = await inspectUploadedPdfFile(rawBytes, slot);
-        addedEntries.push({
-          id: `${slot}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          slot,
-          fileName: file.name,
-          fileSizeBytes: file.size,
-          pageCount,
-          detectedItemCount,
-          rawBytes,
-          uploadedAt,
-        });
-      } catch {
-        failedCount += 1;
+        try {
+          const rawBytes = await file.arrayBuffer();
+          if (!hasValidPdfMagicBytes(rawBytes)) {
+            invalidSignatureCount += 1;
+            continue;
+          }
+
+          const { pageCount, detectedItemCount } = await inspectUploadedPdfFile(rawBytes, slot);
+          addedEntries.push({
+            id: `${slot}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            slot,
+            fileName: file.name,
+            fileSizeBytes: file.size,
+            pageCount,
+            detectedItemCount,
+            rawBytes,
+            uploadedAt,
+          });
+        } catch {
+          failedCount += 1;
+        }
+
+        if ((i + 1) % 3 === 0 || i === uniqueIncoming.length - 1) {
+          await yieldToMainThread();
+        }
       }
+    } finally {
+      setIsAddingFiles(false);
+      setProcessingStatus(null);
     }
 
     if (addedEntries.length > 0) {
@@ -277,15 +278,15 @@ export default function App() {
         } (${totalItemsAdded} ${itemLabel})${
           duplicateCount > 0 ? ` • ${duplicateCount} duplicado(s) ignorado(s)` : ''
         }${
-          invalidSecurityCount > 0
-            ? ` • ${invalidSecurityCount} arquivo(s) rejeitado(s) (formato/tamanho)`
+          invalidSignatureCount > 0
+            ? ` • ${invalidSignatureCount} arquivo(s) rejeitado(s) (assinatura %PDF- inválida)`
             : ''
         }.`,
       );
-    } else if (invalidSecurityCount > 0) {
+    } else if (invalidSignatureCount > 0) {
       showToast(
         'error',
-        `Arquivo rejeitado em ${SLOT_LABEL[slot]}: verifique se é um PDF autêntico (assinatura %PDF-) com até 25 MB.`,
+        `Arquivo rejeitado em ${SLOT_LABEL[slot]}: verifique se é um PDF autêntico (assinatura %PDF-).`,
       );
     } else if (failedCount > 0) {
       showToast(
@@ -329,7 +330,7 @@ export default function App() {
 
   async function handleProcessLoad() {
     if (honeypotValue.trim().length > 0) return;
-    if (!canProcess || isProcessing || processCooldownRef.current) return;
+    if (!canProcess || isProcessing || isAddingFiles || processCooldownRef.current) return;
 
     revokeAllDownloadUrls();
     setRecords([]);
@@ -337,18 +338,29 @@ export default function App() {
     setSelectedRecordId(null);
     setRawTextRecordId(null);
     setIsProcessing(true);
+    setProcessingStatus('Lendo arquivos e cruzando notas/boletos...');
 
     try {
-      const [parsed0202, parsed0301, parsedBoletosPerFile] = await Promise.all([
-        parseInvoicePdfFiles(filesBySlot.nf0202, 'nf0202'),
-        parseInvoicePdfFiles(filesBySlot.nf0301, 'nf0301'),
-        Promise.all(
-          filesBySlot.boletos.map((bf) => parseBoletosPdf(bf.rawBytes, bf.id, bf.fileName)),
-        ),
-      ]);
+      const parsed0202 = await parseInvoicePdfFiles(
+        filesBySlot.nf0202,
+        'nf0202',
+        (cur, tot) => setProcessingStatus(`Lendo NFs 0202 (${cur}/${tot})...`),
+      );
+
+      const parsed0301 = await parseInvoicePdfFiles(
+        filesBySlot.nf0301,
+        'nf0301',
+        (cur, tot) => setProcessingStatus(`Lendo NFs 0301 (${cur}/${tot})...`),
+      );
+
+      const allBoletosPool = await parseBoletoPdfFiles(filesBySlot.boletos, (cur, tot) =>
+        setProcessingStatus(`Lendo boletos (${cur}/${tot})...`),
+      );
+
+      setProcessingStatus('Cruzando notas fiscais e boletos...');
+      await yieldToMainThread();
 
       const combinedInvoices = [...parsed0202, ...parsed0301];
-      const allBoletosPool = parsedBoletosPerFile.flat();
       const { pairedInvoices, unmatchedBoletos: leftover } = pairInvoicesWithBoletos(
         combinedInvoices,
         allBoletosPool,
@@ -378,6 +390,7 @@ export default function App() {
       );
     } finally {
       setIsProcessing(false);
+      setProcessingStatus(null);
       triggerProcessCooldown();
     }
   }
@@ -532,6 +545,8 @@ export default function App() {
         <FileUploadSection
           filesBySlot={filesBySlot}
           isProcessing={isProcessing}
+          isAddingFiles={isAddingFiles}
+          processingStatus={processingStatus}
           isProcessCooldown={isProcessCooldown}
           canProcess={canProcess}
           honeypotValue={honeypotValue}

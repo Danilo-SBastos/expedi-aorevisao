@@ -21,6 +21,8 @@ import { formatCountLabel, formatFileSize } from '../utils/formatters';
 interface FileUploadSectionProps {
   filesBySlot: Record<FileSlotKey, UploadedPdfFile[]>;
   isProcessing: boolean;
+  isAddingFiles: boolean;
+  processingStatus: string | null;
   isProcessCooldown: boolean;
   canProcess: boolean;
   honeypotValue: string;
@@ -86,6 +88,8 @@ const UPLOAD_SLOTS: SlotCardConfig[] = [
 export function FileUploadSection({
   filesBySlot,
   isProcessing,
+  isAddingFiles,
+  processingStatus,
   isProcessCooldown,
   canProcess,
   honeypotValue,
@@ -315,14 +319,14 @@ export function FileUploadSection({
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            disabled={!canProcess || isProcessing || isProcessCooldown}
+            disabled={!canProcess || isProcessing || isProcessCooldown || isAddingFiles}
             onClick={onProcessLoad}
             className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-primary text-on-primary font-label text-[14px] leading-5 font-semibold transition-all duration-150 ease-out hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-45 disabled:cursor-not-allowed min-h-[44px] cursor-pointer"
           >
             {isProcessing ? (
               <>
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                <span>Lendo PDFs e Auditando Carga...</span>
+                <span>{processingStatus || 'Lendo arquivos e cruzando notas/boletos...'}</span>
               </>
             ) : (
               <>
@@ -365,6 +369,17 @@ export function FileUploadSection({
             )}
           </div>
         </div>
+
+        {isAddingFiles && processingStatus && !isProcessing && (
+          <p
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 font-body text-[12px] leading-4 font-medium text-primary"
+          >
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            <span>{processingStatus}</span>
+          </p>
+        )}
       </div>
     </section>
   );

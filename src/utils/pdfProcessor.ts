@@ -61,6 +61,12 @@ function truncateText(text: string, maxLen: number): string {
   return `${text.slice(0, maxLen - 3)}...`;
 }
 
+export function yieldToMainThread(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<ExtractedPdfPage[]> {
   // Slice so pdfjs-dist worker transfer never detaches the retained source ArrayBuffer used for export
   const copy = buffer.slice(0);
@@ -123,11 +129,15 @@ async function extractPagesStructuredText(buffer: ArrayBuffer): Promise<Extracte
       } finally {
         page.cleanup();
       }
+
+      if (i % 10 === 0) {
+        await yieldToMainThread();
+      }
     }
 
     return pages;
   } finally {
-    await pdf.cleanup();
+    await pdf.cleanup(false);
     await loadingTask.destroy();
   }
 }
@@ -517,14 +527,22 @@ export async function inspectUploadedPdfFile(
   buffer: ArrayBuffer,
   slot: FileSlotKey,
 ): Promise<{ pageCount: number; detectedItemCount: number }> {
-  const pages = await extractPagesStructuredText(buffer);
   if (slot === 'boletos') {
-    return {
-      pageCount: pages.length,
-      detectedItemCount: pages.length,
-    };
+    const copy = buffer.slice(0);
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(copy) });
+    const pdf = await loadingTask.promise;
+    try {
+      return {
+        pageCount: pdf.numPages,
+        detectedItemCount: pdf.numPages,
+      };
+    } finally {
+      await pdf.cleanup(false);
+      await loadingTask.destroy();
+    }
   }
 
+  const pages = await extractPagesStructuredText(buffer);
   const groups = groupDanfePages(pages);
   return {
     pageCount: pages.length,
@@ -595,11 +613,14 @@ function classifyDanfePaymentCondition(
 export async function parseInvoicePdfFiles(
   files: UploadedPdfFile[],
   sourceSlot: FileSlotKey,
+  onProgress?: (currentFile: number, totalFiles: number, fileName: string) => void,
 ): Promise<InvoiceRecord[]> {
   if (files.length === 0) return [];
 
   const allPages: ExtractedSlotPdfPage[] = [];
-  for (const file of files) {
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    onProgress?.(i + 1, files.length, file.fileName);
     const extracted = await extractPagesStructuredText(file.rawBytes);
     for (const page of extracted) {
       allPages.push({
@@ -608,6 +629,7 @@ export async function parseInvoicePdfFiles(
         fileName: file.fileName,
       });
     }
+    await yieldToMainThread();
   }
 
   const groups = groupDanfePages(allPages);
@@ -1059,6 +1081,26 @@ export async function parseBoletosPdf(
   });
 }
 
+export async function parseBoletoPdfFiles(
+  files: UploadedPdfFile[],
+  onProgress?: (currentFile: number, totalFiles: number, fileName: string) => void,
+): Promise<BoletoItem[]> {
+  if (files.length === 0) return [];
+
+  const pool: BoletoItem[] = [];
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    onProgress?.(i + 1, files.length, file.fileName);
+    const items = await parseBoletosPdf(file.rawBytes, file.id, file.fileName);
+    for (const item of items) {
+      pool.push(item);
+    }
+    await yieldToMainThread();
+  }
+
+  return pool;
+}
+
 function drawCoverPages(
   pdfDoc: PDFDocument,
   fontRegular: PDFFont,
@@ -1383,6 +1425,11 @@ function drawCoverPages(
     return y - 34;
   };
 
+  if (cursorY < 130) {
+    page = pdfDoc.addPage([595.28, 841.89]);
+    cursorY = height - 48;
+  }
+
   cursorY = drawChecklistHeader(page, cursorY - 4);
 
   records.forEach((rec, i) => {
@@ -1545,28 +1592,56 @@ function triggerPdfDownload(bytes: Uint8Array, fileName: string): void {
   activeRevokeTimers.add(timerId);
 }
 
+function groupConsecutivePageSpans<T extends { fileId: string; pageIndex: number }>(
+  items: T[],
+): Array<{ fileId: string; pageIndices: number[] }> {
+  const spans: Array<{ fileId: string; pageIndices: number[] }> = [];
+  for (const item of items) {
+    const last = spans[spans.length - 1];
+    if (last && last.fileId === item.fileId) {
+      last.pageIndices.push(item.pageIndex);
+    } else {
+      spans.push({ fileId: item.fileId, pageIndices: [item.pageIndex] });
+    }
+  }
+  return spans;
+}
+
 export async function exportReorderedBoletosPdf(
   records: InvoiceRecord[],
   boletoFiles: UploadedPdfFile[],
 ): Promise<void> {
   const outDoc = await PDFDocument.create();
+  const fileMap = new Map(boletoFiles.map((f) => [f.id, f]));
   const loadedBoletoDocs = new Map<string, PDFDocument>();
 
-  try {
-    for (const bf of boletoFiles) {
-      loadedBoletoDocs.set(
-        bf.id,
-        await PDFDocument.load(new Uint8Array(bf.rawBytes), { ignoreEncryption: true }),
-      );
-    }
+  const getCachedBoletoDoc = async (fileId: string): Promise<PDFDocument | undefined> => {
+    const cached = loadedBoletoDocs.get(fileId);
+    if (cached) return cached;
+    const file = fileMap.get(fileId);
+    if (!file) return undefined;
+    const doc = await PDFDocument.load(new Uint8Array(file.rawBytes), { ignoreEncryption: true });
+    loadedBoletoDocs.set(fileId, doc);
+    return doc;
+  };
 
-    for (const rec of records) {
-      for (const bol of rec.boletos) {
-        const srcDoc = loadedBoletoDocs.get(bol.sourceFileId);
-        if (srcDoc) {
-          const [copied] = await outDoc.copyPages(srcDoc, [bol.sourcePageIndex]);
-          outDoc.addPage(copied);
-        }
+  try {
+    const orderedBoletoRefs = records.flatMap((rec) =>
+      rec.boletos.map((bol) => ({ fileId: bol.sourceFileId, pageIndex: bol.sourcePageIndex })),
+    );
+    const spans = groupConsecutivePageSpans(orderedBoletoRefs);
+
+    let copiedCount = 0;
+    for (const span of spans) {
+      const srcDoc = await getCachedBoletoDoc(span.fileId);
+      if (!srcDoc) continue;
+      const copiedPages = await outDoc.copyPages(srcDoc, span.pageIndices);
+      for (const copied of copiedPages) {
+        outDoc.addPage(copied);
+      }
+      copiedCount += copiedPages.length;
+      if (copiedCount % 15 === 0) {
+        await yieldToMainThread();
       }
     }
 
@@ -1594,33 +1669,51 @@ export async function exportFinalInterleavedPdf(
   // Page 1: Executive Audit Cover Sheet
   drawCoverPages(outDoc, fontRegular, fontBold, fontMono, records, summary);
 
-  // Load every uploaded NF and Boleto PDF into a single lookup Map by fileId
-  // Strictly used for binary page cloning via pdfDoc.copyPages (preserving 100% original layout)
+  // Cache each decoded source PDFDocument once (Map<fileId, PDFDocument>) for binary page cloning via copyPages
+  const fileMap = new Map(allUploadedFiles.map((f) => [f.id, f]));
   const loadedSourceDocs = new Map<string, PDFDocument>();
-  try {
-    for (const file of allUploadedFiles) {
-      loadedSourceDocs.set(
-        file.id,
-        await PDFDocument.load(new Uint8Array(file.rawBytes), { ignoreEncryption: true }),
-      );
-    }
 
+  const getCachedSourceDoc = async (fileId: string): Promise<PDFDocument | undefined> => {
+    const cached = loadedSourceDocs.get(fileId);
+    if (cached) return cached;
+    const file = fileMap.get(fileId);
+    if (!file) return undefined;
+    const doc = await PDFDocument.load(new Uint8Array(file.rawBytes), { ignoreEncryption: true });
+    loadedSourceDocs.set(fileId, doc);
+    return doc;
+  };
+
+  try {
     // Interleave in exact route order: binary-clone each NF page -> binary-clone each paired Boleto page
+    let processedPages = 0;
     for (const rec of records) {
-      for (const sp of rec.sourcePages) {
-        const nfDoc = loadedSourceDocs.get(sp.fileId);
-        if (nfDoc) {
-          const [copiedNfPage] = await outDoc.copyPages(nfDoc, [sp.pageIndex]);
+      const nfSpans = groupConsecutivePageSpans(rec.sourcePages);
+      for (const span of nfSpans) {
+        const nfDoc = await getCachedSourceDoc(span.fileId);
+        if (!nfDoc) continue;
+        const copiedNfPages = await outDoc.copyPages(nfDoc, span.pageIndices);
+        for (const copiedNfPage of copiedNfPages) {
           outDoc.addPage(copiedNfPage);
         }
+        processedPages += copiedNfPages.length;
       }
 
-      for (const bol of rec.boletos) {
-        const bolDoc = loadedSourceDocs.get(bol.sourceFileId);
-        if (bolDoc) {
-          const [copiedBol] = await outDoc.copyPages(bolDoc, [bol.sourcePageIndex]);
+      const boletoSpans = groupConsecutivePageSpans(
+        rec.boletos.map((b) => ({ fileId: b.sourceFileId, pageIndex: b.sourcePageIndex })),
+      );
+      for (const span of boletoSpans) {
+        const bolDoc = await getCachedSourceDoc(span.fileId);
+        if (!bolDoc) continue;
+        const copiedBolPages = await outDoc.copyPages(bolDoc, span.pageIndices);
+        for (const copiedBol of copiedBolPages) {
           outDoc.addPage(copiedBol);
         }
+        processedPages += copiedBolPages.length;
+      }
+
+      if (processedPages >= 15) {
+        processedPages = 0;
+        await yieldToMainThread();
       }
     }
 

@@ -107,8 +107,9 @@ export function LgpdPrivacyModal({ open, onClose }: LgpdPrivacyModalProps) {
               </h3>
               <p className="font-body text-[13px] leading-5 text-on-surface-muted">
                 Antes de qualquer leitura, cada arquivo enviado passa por verificação de assinatura
-                binária PDF (<code className="font-mono text-[12px]">%PDF-</code>) e limite de
-                tamanho (25 MB por arquivo). Nenhum documento é gravado em disco ou{' '}
+                binária PDF (<code className="font-mono text-[12px]">%PDF-</code>) para garantir que
+                apenas documentos PDF autênticos sejam processados, sem limite artificial de
+                quantidade ou tamanho. Nenhum documento é gravado em disco ou{' '}
                 <code className="font-mono text-[12px]">localStorage</code>: ao clicar em{' '}
                 <strong className="text-on-surface">Limpar Carga</strong> ou fechar a aba, toda a
                 memória alocada e URLs temporárias de download são imediatamente descartadas.
