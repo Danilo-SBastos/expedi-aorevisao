@@ -12,6 +12,13 @@ export function formatWeightKg(value: number): string {
   }).format(value)} kg`;
 }
 
+export function formatQuantity(value: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
 export function formatOrderNumber(index: number): string {
   return `#${String(index).padStart(2, '0')}`;
 }

@@ -6,6 +6,8 @@ import {
   type AuditSummary,
   type BoletoItem,
   type CompanyCode,
+  type CoverageProductCategory,
+  type DanfeProductItem,
   type DeclaredDuplicate,
   type FileSlotKey,
   type InvoiceRecord,
@@ -22,6 +24,7 @@ import {
   formatCnpjOrCpf,
   formatCurrencyBRL,
   formatOrderNumber,
+  formatQuantity,
   formatWeightKg,
   isSupermercadosBhName,
   normalizeDigits,
@@ -650,6 +653,173 @@ function classifyDanfePaymentCondition(
   };
 }
 
+function classifyCoverageProductCategory(
+  code: string,
+  description: string,
+): CoverageProductCategory {
+  const cleanCode = code.replace(/\D/g, '');
+  const norm = normalizeTextUpper(description);
+
+  // Checar vasilhame/garrafão antes de 20L para evitar classificar "GARRAFAO VASILHAME PP 20L" como água
+  if (
+    cleanCode === '020100010' ||
+    norm.includes('VASILHAME') ||
+    norm.includes('GARRAFAO')
+  ) {
+    return 'vasilhame_pp';
+  }
+  if (
+    cleanCode === '020700003' ||
+    norm.includes('20LTS') ||
+    norm.includes('20 LITROS') ||
+    /\b20\s*L(?:T|TS|ITROS)?\b/.test(norm)
+  ) {
+    return 'agua_20l';
+  }
+  return 'outros';
+}
+
+function extractDanfeProducts(pages: ExtractedSlotPdfPage[]): DanfeProductItem[] {
+  const items: DanfeProductItem[] = [];
+  const unitRegex = /\b(UN|FD|CX|PC|KG|LT|GL|PCT|SC|MT|BR|CJ)\b/i;
+
+  for (const page of pages) {
+    const lines = page.lines;
+    let inProducts = false;
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+
+      if (!inProducts) {
+        if (/DADOS\s+DOS\s+PRODUTOS/i.test(line)) {
+          inProducts = true;
+        }
+        continue;
+      }
+
+      if (
+        /^(?:DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES|C[ÁA]LCULO\s+DO\s+ISSQN|RESERVADO\s+AO\s+FISCO)/i.test(
+          line,
+        )
+      ) {
+        break;
+      }
+
+      if (/DESCRI[ÇC][ÃA]O\s+DO\s+PRODUTO/i.test(line) || /VLR\.?\s*UNIT/i.test(line)) {
+        continue;
+      }
+
+      if (/^(?:NCM|CST|CFOP|ICMS|IBS|CBS|IPI|IS\b|PIS|COFINS|C\/|cClassTrib)/i.test(line)) {
+        continue;
+      }
+
+      // Pattern A: TOTVS "020700003 - AGUA 20LTS IGARAPE ..."
+      const dashMatch = line.match(/^(\d{5,12})\s*-\s*(.+)$/);
+      if (dashMatch) {
+        const code = dashMatch[1];
+        const rest = dashMatch[2];
+
+        const descRaw = rest
+          .split(/\s+(?:CST\.|CFOP\.|ICMS\.|IBS\b|CBS\b|IPI\.|\d{1,3}(?:\.\d{3})*,\d{3,4}\b)/i)[0]
+          .trim();
+        const description = descRaw || rest.slice(0, 60).trim();
+
+        const preTaxSegment = rest.split(/\b(?:ICMS|IBS|CBS|IPI)\b/i)[0] ?? rest;
+        const afterCst = preTaxSegment.split(/CST\.{0,8}\d{2,4}/i)[1] ?? preTaxSegment;
+        const nums = afterCst.match(/\b\d{1,3}(?:\.\d{3})*,\d{2,4}\b/g) ?? [];
+
+        let quantity = 0;
+        let unitPrice = 0;
+        let totalValue = 0;
+
+        if (nums.length >= 3) {
+          quantity = parseBrazilianNumber(nums[0] ?? '0');
+          unitPrice = parseBrazilianNumber(nums[1] ?? '0');
+          totalValue = parseBrazilianNumber(nums[2] ?? '0');
+        } else if (nums.length === 2) {
+          quantity = parseBrazilianNumber(nums[0] ?? '0');
+          totalValue = parseBrazilianNumber(nums[1] ?? '0');
+          unitPrice = quantity > 0 ? totalValue / quantity : 0;
+        } else if (nums.length === 1) {
+          totalValue = parseBrazilianNumber(nums[0] ?? '0');
+        }
+
+        let unit = 'UN';
+        const sameLineUnit = preTaxSegment.match(unitRegex);
+        if (sameLineUnit?.[1]) {
+          unit = sameLineUnit[1].toUpperCase();
+        } else {
+          for (let j = i + 1; j <= Math.min(i + 2, lines.length - 1); j += 1) {
+            const nextLine = lines[j];
+            if (/^\d{5,12}\s*-/.test(nextLine)) break;
+            const cfopUnitMatch = nextLine.match(
+              /CFOP\.{0,8}\d{4}\s+(UN|FD|CX|PC|KG|LT|GL|PCT|SC|MT|BR|CJ)\b/i,
+            );
+            if (cfopUnitMatch?.[1]) {
+              unit = cfopUnitMatch[1].toUpperCase();
+              break;
+            }
+            const nextUnitMatch = nextLine.match(/\b(UN|FD|CX|PC|KG|LT|GL|PCT|SC|MT|BR|CJ)\b/i);
+            if (nextUnitMatch?.[1]) {
+              unit = nextUnitMatch[1].toUpperCase();
+              break;
+            }
+          }
+        }
+
+        if (quantity === 0 && totalValue === 0 && i + 1 < lines.length) {
+          const nextPreTax = lines[i + 1].split(/\b(?:ICMS|IBS|CBS|IPI)\b/i)[0] ?? lines[i + 1];
+          const nextNums = nextPreTax.match(/\b\d{1,3}(?:\.\d{3})*,\d{2,4}\b/g) ?? [];
+          if (nextNums.length >= 3) {
+            quantity = parseBrazilianNumber(nextNums[0] ?? '0');
+            unitPrice = parseBrazilianNumber(nextNums[1] ?? '0');
+            totalValue = parseBrazilianNumber(nextNums[2] ?? '0');
+          }
+        }
+
+        if (quantity > 0 || totalValue > 0) {
+          items.push({
+            code,
+            description,
+            unit,
+            quantity,
+            unitPrice,
+            totalValue,
+            category: classifyCoverageProductCategory(code, description),
+          });
+        }
+        continue;
+      }
+
+      // Pattern B: Classic SEFAZ row without dash "020700003 AGUA 20LTS ... 22011000 010 5401 UN 10,0000 15,00 150,00"
+      const tabMatch = line.match(
+        /^(\d{5,12})\s+(.+?)\s+(?:\d{8}\s+)?(?:\d{2,4}\s+)?(?:5\d{3}|6\d{3})\s+(UN|FD|CX|PC|KG|LT|GL|PCT|SC|MT|BR|CJ)\s+(\d{1,3}(?:\.\d{3})*,\d{2,4})\s+(\d{1,3}(?:\.\d{3})*,\d{2,4})\s+(\d{1,3}(?:\.\d{3})*,\d{2})/i,
+      );
+      if (tabMatch) {
+        const code = tabMatch[1];
+        const description = tabMatch[2].trim();
+        const unit = tabMatch[3].toUpperCase();
+        const quantity = parseBrazilianNumber(tabMatch[4]);
+        const unitPrice = parseBrazilianNumber(tabMatch[5]);
+        const totalValue = parseBrazilianNumber(tabMatch[6]);
+        if (quantity > 0 || totalValue > 0) {
+          items.push({
+            code,
+            description,
+            unit,
+            quantity,
+            unitPrice,
+            totalValue,
+            category: classifyCoverageProductCategory(code, description),
+          });
+        }
+      }
+    }
+  }
+
+  return items;
+}
+
 export async function parseInvoicePdfFiles(
   files: UploadedPdfFile[],
   sourceSlot: FileSlotKey,
@@ -740,6 +910,8 @@ export async function parseInvoicePdfFiles(
       grossWeightKg,
       volumes,
       declaredDuplicates,
+      items:
+        company === '0301' || requiresCoverageCopy ? extractDanfeProducts(group.pages) : undefined,
       boletos: [],
       sourcePages: group.pages.map((p) => ({
         fileId: p.fileId,
@@ -1693,6 +1865,324 @@ function drawCoverPages(
   });
 }
 
+function drawCoverageSummaryPages(
+  pdfDoc: PDFDocument,
+  fontRegular: PDFFont,
+  fontBold: PDFFont,
+  fontMono: PDFFont,
+  summary: AuditSummary,
+): void {
+  const cov = summary.coverageSummary;
+  if (cov.invoiceCount === 0) return;
+
+  let page = pdfDoc.addPage([595.28, 841.89]); // A4 Portrait
+  const { width, height } = page.getSize();
+  const margin = 36;
+  const nowStr = new Date().toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const drawHeader = (targetPage: typeof page) => {
+    targetPage.drawRectangle({
+      x: 0,
+      y: height - 74,
+      width,
+      height: 74,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    targetPage.drawText(
+      sanitizePdfText('RESUMO PARA COBERTURA FISCAL - EMPRESA 0301 (DISTRIBUIDORA IGARAPE LTDA)'),
+      {
+        x: margin,
+        y: height - 34,
+        size: 11.2,
+        font: fontBold,
+        color: rgb(1, 1, 1),
+      },
+    );
+    targetPage.drawText(
+      sanitizePdfText(
+        `CNPJ: ${COMPANY_CONFIG['0301'].cnpjFormatted}  |  IE: ${COMPANY_CONFIG['0301'].inscricaoEstadual}  |  ${cov.invoiceCount} ${cov.invoiceCount === 1 ? 'Nota' : 'Notas'}  |  Emitido em ${nowStr}`,
+      ),
+      {
+        x: margin,
+        y: height - 53,
+        size: 8,
+        font: fontRegular,
+        color: rgb(0.8, 0.85, 0.92),
+      },
+    );
+  };
+
+  drawHeader(page);
+  let cursorY = height - 92;
+
+  // Bloco 1 — Cards em Destaque com a Somatória Total (Fácil Leitura para Emissão da Cobertura)
+  page.drawText(sanitizePdfText('SOMATORIA TOTAL PARA EMISSAO DA COBERTURA'), {
+    x: margin,
+    y: cursorY,
+    size: 8.5,
+    font: fontBold,
+    color: rgb(0.573, 0.251, 0.055),
+  });
+  cursorY -= 12;
+
+  const cardGap = 12;
+  const cardW = (width - margin * 2 - cardGap) / 2;
+  const cardH = 68;
+
+  const summaryCards = [
+    {
+      label: 'TOTAL AGUA 20 LITROS (020700003)',
+      qty: `${formatQuantity(cov.agua20lQuantity)} UN`,
+      value: `Valor total: ${formatCurrencyBRL(cov.agua20lValue)}`,
+    },
+    {
+      label: 'TOTAL GARRAFAO VASILHAME PP (020100010)',
+      qty: `${formatQuantity(cov.vasilhamePpQuantity)} UN`,
+      value: `Valor total: ${formatCurrencyBRL(cov.vasilhamePpValue)}`,
+    },
+  ];
+
+  summaryCards.forEach((card, idx) => {
+    const x = margin + idx * (cardW + cardGap);
+    page.drawRectangle({
+      x,
+      y: cursorY - cardH,
+      width: cardW,
+      height: cardH,
+      color: rgb(1.0, 0.984, 0.922),
+      borderColor: rgb(0.961, 0.62, 0.043),
+      borderWidth: 1.4,
+    });
+    page.drawText(sanitizePdfText(card.label), {
+      x: x + 12,
+      y: cursorY - 17,
+      size: 7.4,
+      font: fontBold,
+      color: rgb(0.573, 0.251, 0.055),
+    });
+    page.drawText(sanitizePdfText(card.qty), {
+      x: x + 12,
+      y: cursorY - 42,
+      size: 21,
+      font: fontBold,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    page.drawText(sanitizePdfText(card.value), {
+      x: x + 12,
+      y: cursorY - 58,
+      size: 8.5,
+      font: fontBold,
+      color: rgb(0.28, 0.33, 0.41),
+    });
+  });
+
+  cursorY -= cardH + 12;
+
+  // Extra box ONLY when other products exist in 0301 invoices
+  if (cov.otherItems.length > 0) {
+    const otherBoxH = 24 + cov.otherItems.length * 13;
+    page.drawRectangle({
+      x: margin,
+      y: cursorY - otherBoxH,
+      width: width - margin * 2,
+      height: otherBoxH,
+      color: rgb(0.973, 0.98, 0.988),
+      borderColor: rgb(0.8, 0.84, 0.88),
+      borderWidth: 1,
+    });
+    page.drawText(sanitizePdfText('OUTROS ITENS IDENTIFICADOS NA EMPRESA 0301'), {
+      x: margin + 10,
+      y: cursorY - 14,
+      size: 7.4,
+      font: fontBold,
+      color: rgb(0.28, 0.33, 0.41),
+    });
+    cov.otherItems.forEach((item, idx) => {
+      const label = item.code ? `${item.code} - ${item.description}` : item.description;
+      const lineText = `${truncateText(label, 58)}   |   ${formatQuantity(item.quantity)} ${item.unit}   |   ${formatCurrencyBRL(item.value)}`;
+      page.drawText(sanitizePdfText(lineText), {
+        x: margin + 10,
+        y: cursorY - 27 - idx * 13,
+        size: 7.8,
+        font: fontRegular,
+        color: rgb(0.059, 0.09, 0.165),
+      });
+    });
+    cursorY -= otherBoxH + 12;
+  }
+
+  // Bloco 2 — Tabela Detalhada das Notas da 0301 na Carga
+  const drawDetailHeader = (targetPage: typeof page, y: number) => {
+    targetPage.drawText(sanitizePdfText('DETALHAMENTO DAS NOTAS FISCAIS DA 0301 NA CARGA'), {
+      x: margin,
+      y,
+      size: 9,
+      font: fontBold,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+
+    targetPage.drawRectangle({
+      x: margin,
+      y: y - 22,
+      width: width - margin * 2,
+      height: 18,
+      color: rgb(0.945, 0.961, 0.976),
+    });
+
+    const cols = [
+      { label: 'NF-e', x: margin + 6 },
+      { label: 'PEDIDO', x: margin + 60 },
+      { label: 'CLIENTE / LOJA', x: margin + 108 },
+      { label: 'PRODUTO', x: margin + 252 },
+      { label: 'QTD', x: margin + 412 },
+      { label: 'VALOR (R$)', x: margin + 462 },
+    ];
+    cols.forEach((c) => {
+      targetPage.drawText(sanitizePdfText(c.label), {
+        x: c.x,
+        y: y - 16,
+        size: 7,
+        font: fontBold,
+        color: rgb(0.28, 0.33, 0.41),
+      });
+    });
+    return y - 34;
+  };
+
+  cursorY = drawDetailHeader(page, cursorY - 6);
+
+  cov.detailRows.forEach((row, i) => {
+    if (cursorY < 88) {
+      page = pdfDoc.addPage([595.28, 841.89]);
+      drawHeader(page);
+      cursorY = drawDetailHeader(page, height - 92);
+    }
+
+    if (i % 2 === 1) {
+      page.drawRectangle({
+        x: margin,
+        y: cursorY - 4,
+        width: width - margin * 2,
+        height: 17,
+        color: rgb(0.985, 0.99, 0.995),
+      });
+    }
+
+    const productDisplay = row.productCode
+      ? `${row.productCode} - ${row.productDescription}`
+      : row.productDescription;
+
+    page.drawText(sanitizePdfText(row.nfNumber), {
+      x: margin + 6,
+      y: cursorY + 1,
+      size: 7.2,
+      font: fontMono,
+      color: rgb(0.28, 0.33, 0.41),
+    });
+    page.drawText(sanitizePdfText(row.pedido), {
+      x: margin + 60,
+      y: cursorY + 1,
+      size: 7.2,
+      font: fontMono,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    page.drawText(sanitizePdfText(truncateText(row.customerName, 26)), {
+      x: margin + 108,
+      y: cursorY + 1,
+      size: 7.2,
+      font: fontRegular,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    page.drawText(sanitizePdfText(truncateText(productDisplay, 31)), {
+      x: margin + 252,
+      y: cursorY + 1,
+      size: 7,
+      font: fontRegular,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    page.drawText(sanitizePdfText(`${formatQuantity(row.quantity)} ${row.unit}`), {
+      x: margin + 412,
+      y: cursorY + 1,
+      size: 7.2,
+      font: fontMono,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+    page.drawText(sanitizePdfText(formatCurrencyBRL(row.value)), {
+      x: margin + 462,
+      y: cursorY + 1,
+      size: 7.2,
+      font: fontMono,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+
+    page.drawLine({
+      start: { x: margin, y: cursorY - 4 },
+      end: { x: width - margin, y: cursorY - 4 },
+      thickness: 0.4,
+      color: rgb(0.89, 0.91, 0.94),
+    });
+
+    cursorY -= 17;
+  });
+
+  // Final Row: Total Geral de Unidades e Valor da 0301
+  if (cursorY < 76) {
+    page = pdfDoc.addPage([595.28, 841.89]);
+    drawHeader(page);
+    cursorY = height - 96;
+  }
+
+  page.drawRectangle({
+    x: margin,
+    y: cursorY - 6,
+    width: width - margin * 2,
+    height: 22,
+    color: rgb(1.0, 0.984, 0.922),
+    borderColor: rgb(0.961, 0.62, 0.043),
+    borderWidth: 1,
+  });
+  page.drawText(sanitizePdfText('TOTAL GERAL EMPRESA 0301 (COBERTURA)'), {
+    x: margin + 8,
+    y: cursorY + 2,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(0.573, 0.251, 0.055),
+  });
+  page.drawText(sanitizePdfText(`${formatQuantity(cov.totalQuantity)} UN`), {
+    x: margin + 412,
+    y: cursorY + 2,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(0.059, 0.09, 0.165),
+  });
+  page.drawText(sanitizePdfText(formatCurrencyBRL(cov.totalValue)), {
+    x: margin + 462,
+    y: cursorY + 2,
+    size: 8.2,
+    font: fontBold,
+    color: rgb(0.059, 0.09, 0.165),
+  });
+
+  page.drawText(
+    sanitizePdfText(
+      'Folha dedicada para conferencia e emissao de cobertura fiscal - Empresa 0301 (DISTRIBUIDORA IGARAPE LTDA)',
+    ),
+    {
+      x: margin,
+      y: 36,
+      size: 7.2,
+      font: fontRegular,
+      color: rgb(0.45, 0.5, 0.58),
+    },
+  );
+}
+
 const activeObjectUrls = new Set<string>();
 const activeRevokeTimers = new Set<number>();
 
@@ -1805,6 +2295,11 @@ export async function exportFinalInterleavedPdf(
 
   // Page 1: Executive Audit Cover Sheet
   drawCoverPages(outDoc, fontRegular, fontBold, fontMono, records, summary);
+
+  // Page 2 (dedicated): Resumo para Cobertura Fiscal — Empresa 0301 (only when 0301 invoices are present)
+  if (summary.coverageSummary.invoiceCount > 0) {
+    drawCoverageSummaryPages(outDoc, fontRegular, fontBold, fontMono, summary);
+  }
 
   // Cache each decoded source PDFDocument once (Map<fileId, PDFDocument>) for binary page cloning via copyPages
   const fileMap = new Map(allUploadedFiles.map((f) => [f.id, f]));

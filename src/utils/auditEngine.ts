@@ -2,6 +2,9 @@ import type {
   AuditFilter,
   AuditSummary,
   BoletoItem,
+  CoverageDetailRow,
+  CoverageOtherProductTotal,
+  CoverageSummary,
   InvoiceRecord,
 } from '../types/audit';
 import {
@@ -380,6 +383,86 @@ export function pairInvoicesWithBoletos(
   return { pairedInvoices, unmatchedBoletos };
 }
 
+function computeCoverageSummary(coverageRecords: InvoiceRecord[]): CoverageSummary {
+  let agua20lQuantity = 0;
+  let agua20lValue = 0;
+  let vasilhamePpQuantity = 0;
+  let vasilhamePpValue = 0;
+  const otherMap = new Map<string, CoverageOtherProductTotal>();
+  const detailRows: CoverageDetailRow[] = [];
+
+  for (const rec of coverageRecords) {
+    const items = rec.items ?? [];
+    if (items.length === 0) {
+      detailRows.push({
+        nfNumber: rec.nfNumber,
+        pedido: rec.pedido,
+        customerName: rec.customerName,
+        productCode: '',
+        productDescription: '(Itens não identificados na leitura)',
+        unit: 'UN',
+        quantity: rec.volumes || 0,
+        value: rec.value,
+        category: 'outros',
+      });
+      continue;
+    }
+
+    for (const item of items) {
+      detailRows.push({
+        nfNumber: rec.nfNumber,
+        pedido: rec.pedido,
+        customerName: rec.customerName,
+        productCode: item.code,
+        productDescription: item.description,
+        unit: item.unit || 'UN',
+        quantity: item.quantity,
+        value: item.totalValue,
+        category: item.category,
+      });
+
+      if (item.category === 'agua_20l') {
+        agua20lQuantity += item.quantity;
+        agua20lValue += item.totalValue;
+      } else if (item.category === 'vasilhame_pp') {
+        vasilhamePpQuantity += item.quantity;
+        vasilhamePpValue += item.totalValue;
+      } else {
+        const key = `${normalizeTextUpper(item.code)}|${normalizeTextUpper(item.description)}|${normalizeTextUpper(item.unit || 'UN')}`;
+        const existing = otherMap.get(key);
+        if (existing) {
+          existing.quantity += item.quantity;
+          existing.value += item.totalValue;
+        } else {
+          otherMap.set(key, {
+            code: item.code,
+            description: item.description,
+            unit: item.unit || 'UN',
+            quantity: item.quantity,
+            value: item.totalValue,
+          });
+        }
+      }
+    }
+  }
+
+  const otherItems = Array.from(otherMap.values());
+  const totalQuantity = detailRows.reduce((acc, row) => acc + row.quantity, 0);
+  const totalValue = detailRows.reduce((acc, row) => acc + row.value, 0);
+
+  return {
+    invoiceCount: coverageRecords.length,
+    agua20lQuantity,
+    agua20lValue,
+    vasilhamePpQuantity,
+    vasilhamePpValue,
+    otherItems,
+    detailRows,
+    totalQuantity,
+    totalValue,
+  };
+}
+
 export function computeAuditSummary(
   records: InvoiceRecord[],
   unmatchedBoletos: BoletoItem[] = [],
@@ -418,6 +501,7 @@ export function computeAuditSummary(
   const divergenciaCount = records.filter((r) => matchesAuditFilter(r, 'divergencia')).length;
 
   const coverageRecords = records.filter(isCoverageRecord);
+  const coverageSummary = computeCoverageSummary(coverageRecords);
   const missingBoletoRecords = records.filter(isMissingBoletoRecord);
   const divergenceRecords = records.filter((r) => r.status === 'divergencia');
 
@@ -442,6 +526,7 @@ export function computeAuditSummary(
       divergencia: divergenciaCount,
     },
     coverageRecords,
+    coverageSummary,
     missingBoletoRecords,
     divergenceRecords,
     unmatchedBoletos,

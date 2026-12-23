@@ -42,7 +42,7 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
      1. **Card de Upload (Prioridade Máxima):** Todo PDF enviado no Card 2 (*Notas Fiscais — Empresa 0301*).
      2. **CNPJ / Razão Social:** CNPJ normalizado `33240107000166` ou texto `DISTRIBUIDORA IGARAPE` no cabeçalho/emitente da DANFE (mesmo se enviada no Card 1).
      3. **Chave de Acesso NF-e (44 dígitos):** CNPJ embutido em `chave.slice(6, 20) === '33240107000166'`.
-   - **Regra Obrigatória (Cópia para Cobertura):** Todo pedido/nota identificado como Empresa `0301` (`requerCobertura = true`) DEVE aparecer no filtro **"Cobertura 0301 (X)"**, exibir o selo âmbar **"0301 • Cópia Cobertura"**, alimentar o banner amarelo na tela e o bloco na Folha de Rosto do PDF final instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
+   - **Regra Obrigatória (Cópia para Cobertura e Somatória de Itens):** Todo pedido/nota identificado como Empresa `0301` (`requerCobertura = true`) DEVE aparecer no filtro **"Cobertura 0301 (X)"**, exibir o selo âmbar **"0301 • Cópia Cobertura"**, ler os itens de `DADOS DOS PRODUTOS / SERVIÇOS` agrupando **Água 20 Litros (`020700003`)**, **Garrafão Vasilhame PP (`020100010`)** e eventuais **Outros Itens**, alimentar o banner amarelo na tela (`Água 20L: XXX UN | Vasilhame PP: XXX UN`) e o bloco na Folha de Rosto instruindo: *"Tirar cópia física dos pedidos [lista exata dos pedidos extraídos] e arquivar na pasta de cobertura"*.
 
 ## 3. Regras de Leitura das Notas Fiscais (DANFE TOTVS)
 - **Suporte Universal a Múltiplos Arquivos PDF (`multiple`):** Todos os cards de upload (Notas Fiscais Empresa `0202`, Notas Fiscais Empresa `0301` e Boletos Consolidados) aceitam múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando arquivos em sequência sem duplicar arquivos com mesmo nome e tamanho.
@@ -100,6 +100,10 @@ Ao clicar em exportar o PDF completo, gerar um único arquivo com:
    - **Bloco de Cópia para Cobertura (Destaque):** Lista explícita dos números de pedido extraídos (`/Num.Pedido:`) da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA` — CNPJ `33.240.107/0001-66`) que precisam de cópia na pasta de cobertura.
    - **Índice de Divergências / Erros:** Tabela listando `Pedido | NF | Cliente | Descrição do Possível Erro` (ou selo verde *"Nenhuma divergência encontrada — Carga 100% conferida"*).
    - **Resumo Ordenado da Rota:** Checklist sequencial de conferência rápida.
-2. **Páginas Seguintes — Pacote Intercalado na Ordem Exata da Rota (Clonagem Binária via `copyPages`):**
+2. **Página 2 — Resumo para Cobertura Fiscal — Empresa 0301 (Condicional):**
+   - Gerada **exclusivamente** quando a carga contiver 1 ou mais notas fiscais da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA`), logo após a Folha de Rosto.
+   - **Bloco 1 (Cards em Destaque):** `TOTAL ÁGUA 20 LITROS (020700003): XXX UN` e `TOTAL GARRAFÃO VASILHAME PP (020100010): XXX UN` com valores totais em R$, mais quadro extra caso existam outros produtos nas notas da `0301`.
+   - **Bloco 2 (Tabela Detalhada):** Colunas `NF-e | Pedido | Cliente / Loja | Produto | Qtd | Valor (R$)`, encerrando com a linha de **Total Geral de Unidades e Valor da 0301**.
+3. **Páginas Seguintes — Pacote Intercalado na Ordem Exata da Rota (Clonagem Binária via `copyPages`):**
    - Sequência: Notas da Empresa `0202` na ordem original (seguidas de todas as notas da Empresa `0301`, caso enviadas).
    - Para cada NF: `Todas as folhas originais da NF (01/02, 02/02...)` → `Boleto(s) original(is) vinculado(s) ordenados por vencimento` → próxima NF.

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { COMPANY_CONFIG, type AuditSummary, type InvoiceRecord } from '../types/audit';
 import { getBoletoRequiredDuplicates } from '../utils/auditEngine';
-import { formatCurrencyBRL, formatWeightKg } from '../utils/formatters';
+import { formatCurrencyBRL, formatQuantity, formatWeightKg } from '../utils/formatters';
 
 interface ExecutiveSummarySectionProps {
   summary: AuditSummary;
@@ -201,11 +201,25 @@ export function ExecutiveSummarySection({
               className="w-[22px] h-[22px] text-warning shrink-0 mt-0.5"
               aria-hidden="true"
             />
-            <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0 flex-1">
               <h3 className="font-title text-[15px] leading-5 font-semibold text-on-warning-container">
                 Ação Obrigatória — Cópia para Cobertura (Empresa 0301 — {COMPANY_CONFIG['0301'].name} • CNPJ{' '}
                 {COMPANY_CONFIG['0301'].cnpjFormatted})
               </h3>
+              <div className="flex flex-wrap items-center gap-2 py-0.5">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-surface-card/90 border border-warning-border font-label text-[13px] font-bold text-on-warning-container tabular-nums">
+                  Água 20L: {formatQuantity(summary.coverageSummary.agua20lQuantity)} UN | Vasilhame PP:{' '}
+                  {formatQuantity(summary.coverageSummary.vasilhamePpQuantity)} UN
+                </span>
+                {summary.coverageSummary.otherItems.map((other) => (
+                  <span
+                    key={`${other.code}-${other.description}`}
+                    className="inline-flex items-center px-2.5 py-1 rounded-lg bg-surface-card/80 border border-warning-border font-label text-[12px] font-semibold text-on-warning-container tabular-nums"
+                  >
+                    {other.description}: {formatQuantity(other.quantity)} {other.unit}
+                  </span>
+                ))}
+              </div>
               <p className="font-body text-[14px] leading-5 text-on-warning-container tabular-nums">
                 Tirar cópia física dos pedidos{' '}
                 <span className="sr-only">{coveragePedidoList}</span>
@@ -226,7 +240,8 @@ export function ExecutiveSummarySection({
                     )}
                   </span>
                 ))}{' '}
-                e arquivar na pasta de cobertura.
+                e arquivar na pasta de cobertura. A folha dedicada com a somatória para emissão da
+                cobertura foi incluída no PDF consolidado (Página 2).
               </p>
             </div>
           </div>

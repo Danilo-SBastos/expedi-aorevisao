@@ -60,6 +60,50 @@ export interface DeclaredDuplicate {
   amount: number;
 }
 
+export type CoverageProductCategory = 'agua_20l' | 'vasilhame_pp' | 'outros';
+
+export interface DanfeProductItem {
+  code: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  totalValue: number;
+  category: CoverageProductCategory;
+}
+
+export interface CoverageOtherProductTotal {
+  code: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  value: number;
+}
+
+export interface CoverageDetailRow {
+  nfNumber: string;
+  pedido: string;
+  customerName: string;
+  productCode: string;
+  productDescription: string;
+  unit: string;
+  quantity: number;
+  value: number;
+  category: CoverageProductCategory;
+}
+
+export interface CoverageSummary {
+  invoiceCount: number;
+  agua20lQuantity: number;
+  agua20lValue: number;
+  vasilhamePpQuantity: number;
+  vasilhamePpValue: number;
+  otherItems: CoverageOtherProductTotal[];
+  detailRows: CoverageDetailRow[];
+  totalQuantity: number;
+  totalValue: number;
+}
+
 export interface BoletoItem {
   id: string;
   installmentLabel: string; // e.g., "1/1", "1/2", "2/2"
@@ -119,6 +163,7 @@ export interface InvoiceRecord {
   grossWeightKg: number;
   volumes: number;
   declaredDuplicates: DeclaredDuplicate[];
+  items?: DanfeProductItem[];
   boletos: BoletoItem[];
   sourcePages: InvoiceSourcePage[]; // Ordered source PDF + page index per sheet
   sourcePageIndices: number[]; // Convenience array of page indices
@@ -161,6 +206,7 @@ export interface AuditSummary {
     divergencia: number;
   };
   coverageRecords: InvoiceRecord[];
+  coverageSummary: CoverageSummary;
   missingBoletoRecords: InvoiceRecord[];
   divergenceRecords: InvoiceRecord[];
   unmatchedBoletos: BoletoItem[];
