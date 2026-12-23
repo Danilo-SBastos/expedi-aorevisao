@@ -72,6 +72,16 @@ export function normalizeTextUpper(raw: string): string {
     .trim();
 }
 
+export function isSupermercadosBhName(raw?: string): boolean {
+  if (!raw) return false;
+  const normalized = normalizeTextUpper(raw);
+  return (
+    normalized.includes('SUPERMERCADOS BH') ||
+    normalized.includes('SUPERMERCADO BH') ||
+    normalized.includes('BH SUPERMERCADO')
+  );
+}
+
 export function formatCnpjOrCpf(digits: string): string {
   const clean = onlyDigits(digits);
   if (clean.length === 14) {

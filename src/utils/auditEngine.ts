@@ -7,6 +7,7 @@ import type {
 import {
   formatCnpjOrCpf,
   formatCurrencyBRL,
+  isSupermercadosBhName,
   normalizeDigits,
   normalizeTextUpper,
   padNf,
@@ -90,6 +91,7 @@ export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['statu
   }
   if (
     !record.isBonificacao &&
+    !record.isBoletoExemptBh &&
     record.paymentCondition !== 'avista_pix' &&
     record.boletos.length === 0
   ) {
@@ -110,7 +112,9 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
   }
 
   if (!record.isBonificacao) {
-    if (record.boletos.length === 0) {
+    if (record.isBoletoExemptBh && record.boletos.length === 0) {
+      // Rede Supermercados BH (todas as filiais/CNPJs): boleto dispensado na conferência e impressão
+    } else if (record.boletos.length === 0) {
       if (record.paymentCondition === 'avista_pix') {
         // Caso 3: Pagamento À Vista / Depósito / PIX — dispensado de boleto bancário (sem divergência)
       } else if (record.declaredDuplicates.length > 0) {
@@ -205,7 +209,9 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
     case 'no-boleto':
       return (
         record.boletos.length === 0 &&
-        (record.isBonificacao || record.paymentCondition === 'avista_pix')
+        (record.isBonificacao ||
+          record.isBoletoExemptBh ||
+          record.paymentCondition === 'avista_pix')
       );
     default:
       return true;
@@ -237,17 +243,32 @@ function extractNfTokensFromBoletoRawText(
   return tokens;
 }
 
+export function isSupermercadosBhBoleto(
+  boleto: Pick<BoletoItem, 'payerName' | 'rawText'>,
+): boolean {
+  if (isSupermercadosBhName(boleto.payerName)) return true;
+  const payerBlockMatch = boleto.rawText.match(
+    /(?:Nome\s+do\s+Pagador|Pagador|Sacado)[\s\S]{0,180}/i,
+  );
+  return isSupermercadosBhName(payerBlockMatch?.[0]);
+}
+
 export function pairInvoicesWithBoletos(
   rawInvoices: InvoiceRecord[],
   rawBoletos: BoletoItem[],
 ): { pairedInvoices: InvoiceRecord[]; unmatchedBoletos: BoletoItem[] } {
-  // Normalize 0301 / requiresCoverageCopy consistency and sort route: 0202 followed by 0301
+  // Ignore all boletos whose payer name matches Supermercados BH (across all branches/CNPJs)
+  const eligibleBoletos = rawBoletos.filter((b) => !isSupermercadosBhBoleto(b));
+
+  // Normalize 0301 / requiresCoverageCopy & Rede BH flag, and sort route: 0202 followed by 0301
   const normalizedInvoices = rawInvoices.map((inv) => {
     const coverage = isCoverageRecord(inv);
+    const isBh = inv.isBoletoExemptBh || isSupermercadosBhName(inv.customerName);
     return {
       ...inv,
       company: coverage ? ('0301' as const) : inv.company,
       requiresCoverageCopy: coverage,
+      isBoletoExemptBh: isBh,
     };
   });
 
@@ -261,10 +282,15 @@ export function pairInvoicesWithBoletos(
 
   // Pass 1: Primary exact match by Núm. do documento (or Pedido) + Beneficiário/Pagador verification
   for (const inv of orderedInvoices) {
+    if (inv.isBoletoExemptBh) {
+      matchedByInvoiceId.set(inv.id, []);
+      continue;
+    }
+
     const invNfNorm = inv.nfNormalized || normalizeDigits(inv.nfNumber);
     const invPedNorm = normalizeDigits(inv.pedido);
 
-    const matched = rawBoletos.filter((b) => {
+    const matched = eligibleBoletos.filter((b) => {
       if (usedBoletoIds.has(b.id)) return false;
 
       // 1) If both beneficiary CNPJ and issuer CNPJ are known, they must agree
@@ -296,7 +322,7 @@ export function pairInvoicesWithBoletos(
 
   // Pass 2: Safe fallback for scrambled tabular PDFs
   // Locate 5-9 digit NF number anywhere in the boleto page when Beneficiário CNPJ AND Pagador CPF/CNPJ match identically
-  for (const boleto of rawBoletos) {
+  for (const boleto of eligibleBoletos) {
     if (usedBoletoIds.has(boleto.id)) continue;
     if (!boleto.beneficiaryCnpj || !boleto.payerCnpj) continue;
 
@@ -304,7 +330,7 @@ export function pairInvoicesWithBoletos(
     if (pageTokens.length === 0) continue;
 
     const candidateInv = orderedInvoices.find((inv) => {
-      if (inv.isBonificacao) return false;
+      if (inv.isBonificacao || inv.isBoletoExemptBh) return false;
       if (inv.issuerCnpj !== boleto.beneficiaryCnpj) return false;
       if (inv.customerCnpjDigits !== boleto.payerCnpj) return false;
       const invNfNorm = inv.nfNormalized || normalizeDigits(inv.nfNumber);
@@ -340,7 +366,7 @@ export function pairInvoicesWithBoletos(
     });
   });
 
-  const unmatchedBoletos = rawBoletos.filter((b) => !usedBoletoIds.has(b.id));
+  const unmatchedBoletos = eligibleBoletos.filter((b) => !usedBoletoIds.has(b.id));
   return { pairedInvoices, unmatchedBoletos };
 }
 
@@ -352,9 +378,14 @@ export function computeAuditSummary(
   const count0301 = records.filter((r) => r.company === '0301').length;
 
   const totalBillableNfs = records.filter(
-    (r) => !r.isBonificacao && (r.paymentCondition !== 'avista_pix' || r.boletos.length > 0),
+    (r) =>
+      !r.isBonificacao &&
+      !r.isBoletoExemptBh &&
+      (r.paymentCondition !== 'avista_pix' || r.boletos.length > 0),
   ).length;
-  const pairedNfsCount = records.filter((r) => !r.isBonificacao && r.boletos.length > 0).length;
+  const pairedNfsCount = records.filter(
+    (r) => !r.isBonificacao && !r.isBoletoExemptBh && r.boletos.length > 0,
+  ).length;
   const totalBoletosCount = records.reduce((acc, r) => acc + r.boletos.length, 0);
 
   const pairedPercentage =

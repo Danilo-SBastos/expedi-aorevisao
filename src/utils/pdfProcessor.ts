@@ -18,6 +18,7 @@ import {
   formatCurrencyBRL,
   formatOrderNumber,
   formatWeightKg,
+  isSupermercadosBhName,
   normalizeDigits,
   normalizeTextUpper,
   onlyDigits,
@@ -689,6 +690,7 @@ export async function parseInvoicePdfFiles(
       operationLabel: cfopAudit.operationLabel,
       cfopValid: cfopAudit.valid,
       isBonificacao: cfopAudit.isBonificacao,
+      isBoletoExemptBh: isSupermercadosBhName(customer.name),
       paymentCondition: paymentInfo.paymentCondition,
       paymentConditionLabel: paymentInfo.paymentConditionLabel,
       paymentTermMatched: paymentInfo.paymentTermMatched,
@@ -893,17 +895,34 @@ export async function parseBoletosPdf(
 
     // 3) Pagador Name (never match "Recibo do Pagador")
     let payerName: string | undefined;
-    const pagadorNameLine =
-      primaryLines.find((l) => /Nome\s+do\s+Pagador|^(?:Pagador|Sacado)\s*[:.]/i.test(l)) ||
-      page.lines.find((l) => /Nome\s+do\s+Pagador|^(?:Pagador|Sacado)\s*[:.]/i.test(l));
-    if (pagadorNameLine) {
-      payerName = pagadorNameLine
-        .replace(/.*?(?:Nome\s+do\s+Pagador|Pagador|Sacado)\s*[:.]?\s*/i, '')
-        .replace(/CPF\s*\/?\s*CNPJ.*$/i, '')
-        .replace(/[-–]\s*CNPJ.*$/i, '')
-        .replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*$/, '')
-        .replace(/\b\d{11,14}\b.*$/, '')
-        .trim();
+    const lineGroups = [primaryLines, page.lines];
+    for (const lineArr of lineGroups) {
+      const idx = lineArr.findIndex((l) =>
+        /Nome\s+do\s+Pagador|^(?:Pagador|Sacado)\s*[:.]/i.test(l),
+      );
+      if (idx !== -1) {
+        const cleanedInline = lineArr[idx]
+          .replace(/.*?(?:Nome\s+do\s+Pagador|Pagador|Sacado)\s*[:.]?\s*/i, '')
+          .replace(/CPF\s*\/?\s*CNPJ.*$/i, '')
+          .replace(/[-–]\s*CNPJ.*$/i, '')
+          .replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*$/, '')
+          .replace(/\b\d{11,14}\b.*$/, '')
+          .trim();
+        if (cleanedInline) {
+          payerName = cleanedInline;
+          break;
+        }
+        const nextLine = (lineArr[idx + 1] ?? '')
+          .replace(/CPF\s*\/?\s*CNPJ.*$/i, '')
+          .replace(/[-–]\s*CNPJ.*$/i, '')
+          .replace(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}.*$/, '')
+          .replace(/\b\d{11,14}\b.*$/, '')
+          .trim();
+        if (nextLine && !/^(?:Endere[çc]o|Sacador|Autentica)/i.test(nextLine)) {
+          payerName = nextLine;
+          break;
+        }
+      }
     }
 
     // 4) Núm. do documento (strictly 5-9 digits + optional /parcel, never confusing with dates/2026)
@@ -1497,11 +1516,13 @@ function drawCoverPages(
         ? 'DIVERGENCIA'
         : rec.isBonificacao
           ? 'OK (Bonif. 5910)'
-          : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'
-            ? 'Sem Boleto (A Vista/PIX)'
-            : rec.boletos.length === 1
-              ? `1x ${rec.boletos[0].dueDate}`
-              : `${rec.boletos.length} parcelas`;
+          : rec.isBoletoExemptBh
+            ? 'OK - Dispensado (Rede BH)'
+            : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'
+              ? 'Sem Boleto (A Vista/PIX)'
+              : rec.boletos.length === 1
+                ? `1x ${rec.boletos[0].dueDate}`
+                : `${rec.boletos.length} parcelas`;
 
     page.drawText(sanitizePdfText(bolSummary), {
       x: margin + 428,

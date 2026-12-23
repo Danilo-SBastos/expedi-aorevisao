@@ -97,6 +97,7 @@ export interface InvoiceRecord {
   operationLabel: string;
   cfopValid: boolean;
   isBonificacao: boolean;
+  isBoletoExemptBh: boolean;
   paymentCondition: PaymentCondition;
   paymentConditionLabel: string;
   paymentTermMatched?: string;
