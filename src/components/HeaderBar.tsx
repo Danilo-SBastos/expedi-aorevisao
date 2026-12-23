@@ -1,4 +1,5 @@
-import { Package, ShieldCheck, Trash2 } from 'lucide-react';
+import { MonitorDown, Package, ShieldCheck, Trash2 } from 'lucide-react';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 
 interface HeaderBarProps {
   hasData: boolean;
@@ -6,6 +7,8 @@ interface HeaderBarProps {
 }
 
 export function HeaderBar({ hasData, onClearLoad }: HeaderBarProps) {
+  const { isInstallable, isInstalled, install } = usePwaInstall();
+
   return (
     <header className="bg-header-navy text-on-header-navy border-b border-white/10 sticky top-0 z-40">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
@@ -24,7 +27,7 @@ export function HeaderBar({ hasData, onClearLoad }: HeaderBarProps) {
           </div>
         </div>
 
-        {/* Right: Security Pill + Limpar Carga */}
+        {/* Right: Security Pill + Optional PWA Install + Limpar Carga */}
         <div className="flex items-center gap-2 shrink-0">
           <span
             role="status"
@@ -34,6 +37,19 @@ export function HeaderBar({ hasData, onClearLoad }: HeaderBarProps) {
             <span className="hidden sm:inline">Processamento 100% Local (Seguro)</span>
             <span className="sm:hidden">100% Local</span>
           </span>
+
+          {isInstallable && !isInstalled && (
+            <button
+              type="button"
+              onClick={() => {
+                void install();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary font-label text-[12px] leading-4 font-semibold transition-colors duration-150 ease-out hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer"
+            >
+              <MonitorDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Instalar no PC</span>
+            </button>
+          )}
 
           <button
             type="button"

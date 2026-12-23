@@ -25,6 +25,38 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+
+          // Inject built fingerprinted bundles (including pdfjs-dist worker) into dist/sw.js for full offline precaching
+          const swPath = path.resolve(distDir, 'sw.js');
+          if (fs.existsSync(swPath)) {
+            const collectedUrls = new Set<string>(['/', '/index.html', '/manifest.webmanifest']);
+            const walk = (dir: string) => {
+              for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  walk(full);
+                } else {
+                  const rel = '/' + path.relative(distDir, full).split(path.sep).join('/');
+                  if (
+                    rel !== '/sw.js' &&
+                    rel !== '/robots.txt' &&
+                    !rel.startsWith('/assets/aistudio/') &&
+                    !rel.endsWith('.map')
+                  ) {
+                    collectedUrls.add(rel);
+                  }
+                }
+              }
+            };
+            walk(distDir);
+
+            const swSource = fs.readFileSync(swPath, 'utf-8');
+            const buildVersion = Date.now().toString(36);
+            const updatedSw = swSource
+              .replace('__SW_CACHE_VERSION__', buildVersion)
+              .replace('/* __PRECACHE_URLS__ */ []', JSON.stringify(Array.from(collectedUrls)));
+            fs.writeFileSync(swPath, updatedSw, 'utf-8');
+          }
         },
       },
     ],
