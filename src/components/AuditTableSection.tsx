@@ -41,6 +41,7 @@ export const AuditTableSection = memo(function AuditTableSection({
       { id: 'all', label: 'Todas', count: summary.filterCounts.all },
       { id: 'with-boleto', label: 'Com Boleto', count: summary.filterCounts.withBoleto },
       { id: 'no-boleto', label: 'Sem Boleto (À Vista / Bonif. / BH)', count: summary.filterCounts.noBoleto },
+      { id: 'missing-boleto', label: 'Boleto Faltando', count: summary.filterCounts.missingBoleto },
       { id: 'cobertura', label: 'Cobertura 0301', count: summary.filterCounts.cobertura },
       { id: 'divergencia', label: 'Divergências', count: summary.filterCounts.divergencia },
     ],
@@ -72,6 +73,7 @@ export const AuditTableSection = memo(function AuditTableSection({
           >
             {filterTabs.map((tab) => {
               const isActive = activeFilter === tab.id;
+              const isAlertPill = tab.id === 'missing-boleto' && tab.count > 0;
               return (
                 <button
                   key={tab.id}
@@ -79,8 +81,12 @@ export const AuditTableSection = memo(function AuditTableSection({
                   onClick={() => onFilterChange(tab.id)}
                   className={`px-3.5 py-1.5 rounded-full font-label text-[12px] leading-4 font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 tabular-nums cursor-pointer min-h-[34px] ${
                     isActive
-                      ? 'bg-primary text-on-primary'
-                      : 'bg-surface-subtle text-on-surface-muted hover:text-on-surface hover:bg-outline/70'
+                      ? isAlertPill
+                        ? 'bg-error text-white'
+                        : 'bg-primary text-on-primary'
+                      : isAlertPill
+                        ? 'bg-error-container text-on-error-container border border-error-border hover:bg-error-container/80'
+                        : 'bg-surface-subtle text-on-surface-muted hover:text-on-surface hover:bg-outline/70'
                   }`}
                 >
                   {tab.label} ({tab.count})
@@ -284,7 +290,7 @@ export const AuditTableSection = memo(function AuditTableSection({
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-label text-[12px] font-semibold whitespace-nowrap ${
                               rec.isBonificacao
                                 ? 'bg-surface-subtle text-on-surface-muted'
-                                : rec.isBoletoExemptBh
+                                : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'bg-success-container/75 text-on-success-container'
                                   : rec.paymentCondition === 'avista_pix'
                                     ? 'bg-primary-container/65 text-on-primary-container border border-primary/20'
@@ -292,21 +298,31 @@ export const AuditTableSection = memo(function AuditTableSection({
                             }`}
                           >
                             {rec.isBonificacao
-                              ? 'Sem Boleto (Bonificação)'
-                              : rec.isBoletoExemptBh
-                                ? 'Boleto Dispensado (Rede BH)'
+                              ? 'Bonificação (Isento)'
+                              : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
+                                ? 'Dispensado (Rede BH)'
                                 : rec.paymentCondition === 'avista_pix'
                                   ? 'Sem Boleto (À Vista / Depósito / PIX)'
-                                  : 'Sem Boleto (Pendente)'}
+                                  : rec.paymentCondition === 'boleto'
+                                    ? 'Exige Boleto (Não Encontrado)'
+                                    : 'Conferir Pagamento (Sem Duplicata)'}
                           </span>
                         ) : rec.boletos.length === 1 ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-[12px] font-semibold tabular-nums whitespace-nowrap">
-                            <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>
-                              {rec.boletos[0].installmentLabel} • Venc. {rec.boletos[0].dueDate} •{' '}
-                              {formatCurrencyBRL(rec.boletos[0].amount)}
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-success-container text-on-success-container font-label text-[12px] font-semibold tabular-nums whitespace-nowrap">
+                              <Receipt className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                {rec.boletos[0].installmentLabel} • Venc. {rec.boletos[0].dueDate} •{' '}
+                                {formatCurrencyBRL(rec.boletos[0].amount)}
+                              </span>
                             </span>
-                          </span>
+                            {rec.paymentCondition === 'boleto' &&
+                              rec.declaredDuplicates.length > rec.boletos.length && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
+                                  Exige Boleto ({rec.boletos.length}/{rec.declaredDuplicates.length} parc.)
+                                </span>
+                              )}
+                          </div>
                         ) : (
                           <div className="flex flex-col items-start gap-1">
                             {rec.boletos.map((b) => (
@@ -318,6 +334,12 @@ export const AuditTableSection = memo(function AuditTableSection({
                                 {formatCurrencyBRL(b.amount)}
                               </span>
                             ))}
+                            {rec.paymentCondition === 'boleto' &&
+                              rec.declaredDuplicates.length > rec.boletos.length && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
+                                  Exige Boleto ({rec.boletos.length}/{rec.declaredDuplicates.length} parc.)
+                                </span>
+                              )}
                           </div>
                         )}
                       </td>
@@ -332,7 +354,7 @@ export const AuditTableSection = memo(function AuditTableSection({
                               <Copy className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>{rec.coverageCopyDone ? 'Cópia OK' : 'Cópia Cobertura'}</span>
                             </span>
-                            {rec.isBoletoExemptBh && (
+                            {(rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh') && (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-[11px] font-semibold whitespace-nowrap">
                                 <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
                                 <span>OK • Boleto Dispensado (Rede BH)</span>
@@ -363,8 +385,8 @@ export const AuditTableSection = memo(function AuditTableSection({
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>
                               {rec.isBonificacao
-                                ? 'OK (Bonificação)'
-                                : rec.isBoletoExemptBh
+                                ? 'OK • Bonificação (Isento)'
+                                : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'OK • Boleto Dispensado (Rede BH)'
                                   : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'
                                     ? 'OK (À Vista / PIX)'

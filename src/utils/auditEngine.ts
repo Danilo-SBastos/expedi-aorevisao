@@ -58,20 +58,20 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
     };
   }
 
-  if (cleanCfop === '5910') {
+  if (cleanCfop === '5910' || cleanCfop === '6910') {
     const matchesNatureza =
       !natNorm ||
       natNorm.includes('BONIFIC') ||
       natNorm.includes('DOACAO') ||
       natNorm.includes('BRINDE') ||
-      natNorm.includes('5910');
+      natNorm.includes(cleanCfop);
     return {
       valid: matchesNatureza,
       isBonificacao: true,
       operationLabel: 'Remessa em Bonificação',
       reason: matchesNatureza
         ? undefined
-        : `CFOP 5910 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: REMESSA EM BONIFICACAO.`,
+        : `CFOP ${cleanCfop} divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: REMESSA EM BONIFICACAO.`,
     };
   }
 
@@ -85,6 +85,13 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
   };
 }
 
+export function isMissingBoletoRecord(record: InvoiceRecord): boolean {
+  if (record.isBonificacao || record.isBoletoExemptBh) return false;
+  if (record.paymentCondition !== 'boleto') return false;
+  const expectedInstallments = Math.max(1, record.declaredDuplicates.length);
+  return record.boletos.length < expectedInstallments;
+}
+
 export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['status'] {
   if (record.divergenceReasons.length > 0) {
     return 'divergencia';
@@ -92,9 +99,13 @@ export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['statu
   if (
     !record.isBonificacao &&
     !record.isBoletoExemptBh &&
+    record.paymentCondition !== 'dispensado_bh' &&
     record.paymentCondition !== 'avista_pix' &&
     record.boletos.length === 0
   ) {
+    return 'divergencia';
+  }
+  if (isMissingBoletoRecord(record)) {
     return 'divergencia';
   }
   if (record.requiresCoverageCopy) {
@@ -112,23 +123,37 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
   }
 
   if (!record.isBonificacao) {
-    if (record.isBoletoExemptBh && record.boletos.length === 0) {
+    if (
+      (record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh') &&
+      record.boletos.length === 0
+    ) {
       // Rede Supermercados BH (todas as filiais/CNPJs): boleto dispensado na conferência e impressão
     } else if (record.boletos.length === 0) {
       if (record.paymentCondition === 'avista_pix') {
         // Caso 3: Pagamento À Vista / Depósito / PIX — dispensado de boleto bancário (sem divergência)
-      } else if (record.declaredDuplicates.length > 0) {
-        // Caso 1: Possui duplicatas declaradas na fatura, mas o boleto não foi localizado
+      } else if (record.paymentCondition === 'boleto' || record.declaredDuplicates.length > 0) {
+        // Caso 1: Exige Boleto (possui duplicatas declaradas na fatura, mas nenhum boleto encontrado)
+        const dupCount = Math.max(1, record.declaredDuplicates.length);
         reasons.push(
-          `Venda (${record.cfop || 'NF'}) com ${record.declaredDuplicates.length} duplicata(s) declarada(s), mas nenhum boleto encontrado no PDF.`,
+          `Exige Boleto (${record.cfop || 'NF'}): ${dupCount} duplicata(s) declarada(s), mas nenhum boleto encontrado nos PDFs.`,
         );
       } else {
         // Caso 4: Venda sem duplicata e sem identificação à vista/depósito/PIX
         reasons.push(
-          'Venda sem duplicata e sem condição à vista/depósito identificada — verificar forma de pagamento.',
+          'Conferir Pagamento (Sem Duplicata) — venda sem duplicata e sem condição à vista/depósito identificada.',
         );
       }
     } else {
+      if (
+        record.paymentCondition === 'boleto' &&
+        record.declaredDuplicates.length > 1 &&
+        record.boletos.length < record.declaredDuplicates.length
+      ) {
+        reasons.push(
+          `Parcelas incompletas: DANFE declara ${record.declaredDuplicates.length} duplicata(s), mas apenas ${record.boletos.length} boleto(s) encontrado(s).`,
+        );
+      }
+
       const sumBoletos = record.boletos.reduce((acc, b) => acc + b.amount, 0);
       const diff = sumBoletos - record.value;
       if (record.value > 0 && Math.abs(diff) > 0.02) {
@@ -161,7 +186,7 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
     }
   } else if (record.boletos.length > 0) {
     reasons.push(
-      `CFOP 5910 (Bonificação) isento de cobrança, mas possui ${record.boletos.length} boleto(s) vinculado(s).`,
+      `CFOP ${record.cfop || '5910'} (Bonificação) isento de cobrança, mas possui ${record.boletos.length} boleto(s) vinculado(s).`,
     );
   }
 
@@ -202,6 +227,8 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
       return true;
     case 'cobertura':
       return isCoverageRecord(record);
+    case 'missing-boleto':
+      return isMissingBoletoRecord(record);
     case 'divergencia':
       return record.status === 'divergencia';
     case 'with-boleto':
@@ -211,6 +238,7 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
         record.boletos.length === 0 &&
         (record.isBonificacao ||
           record.isBoletoExemptBh ||
+          record.paymentCondition === 'dispensado_bh' ||
           record.paymentCondition === 'avista_pix')
       );
     default:
@@ -402,9 +430,11 @@ export function computeAuditSummary(
   const withBoletoCount = records.filter((r) => matchesAuditFilter(r, 'with-boleto')).length;
   const noBoletoCount = records.filter((r) => matchesAuditFilter(r, 'no-boleto')).length;
   const coberturaCount = records.filter((r) => matchesAuditFilter(r, 'cobertura')).length;
+  const missingBoletoCount = records.filter((r) => matchesAuditFilter(r, 'missing-boleto')).length;
   const divergenciaCount = records.filter((r) => matchesAuditFilter(r, 'divergencia')).length;
 
   const coverageRecords = records.filter(isCoverageRecord);
+  const missingBoletoRecords = records.filter(isMissingBoletoRecord);
   const divergenceRecords = records.filter((r) => r.status === 'divergencia');
 
   return {
@@ -424,9 +454,11 @@ export function computeAuditSummary(
       withBoleto: withBoletoCount,
       noBoleto: noBoletoCount,
       cobertura: coberturaCount,
+      missingBoleto: missingBoletoCount,
       divergencia: divergenciaCount,
     },
     coverageRecords,
+    missingBoletoRecords,
     divergenceRecords,
     unmatchedBoletos,
     totalDivergenceIssues: divergenceRecords.length + unmatchedBoletos.length,

@@ -306,7 +306,7 @@ function extractNaturezaOperacao(lines: string[]): string {
 
 function extractCfop(lines: string[], text: string): string {
   // Check explicit known CFOPs in product item lines or CFOP field
-  const knownMatch = text.match(/\b(5401|5405|5910)\b/);
+  const knownMatch = text.match(/\b(5401|5405|5910|6910)\b/);
   if (knownMatch) return knownMatch[1];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -556,6 +556,7 @@ function classifyDanfePaymentCondition(
   issueDate: string,
   declaredDuplicates: DeclaredDuplicate[],
   isBonificacao: boolean,
+  isBoletoExemptBh: boolean,
 ): {
   paymentCondition: PaymentCondition;
   paymentConditionLabel: string;
@@ -564,7 +565,7 @@ function classifyDanfePaymentCondition(
   if (isBonificacao) {
     return {
       paymentCondition: 'bonificacao',
-      paymentConditionLabel: 'Bonificação / Não Onerosa',
+      paymentConditionLabel: 'Bonificação (Isento)',
     };
   }
 
@@ -584,13 +585,29 @@ function classifyDanfePaymentCondition(
     /\b(A\s+VISTA|DEPOSITO|PIX|DINHEIRO|TRANSFERENCIA|TED|ANTECIPADO)\b/,
   );
 
-  const hasNoDuplicates = declaredDuplicates.length === 0;
-  const allDueSameAsIssue =
-    declaredDuplicates.length > 0 &&
-    issueDate !== 'Não identificada' &&
-    declaredDuplicates.every((dup) => dup.dueDate === issueDate);
+  const issueSortKey =
+    issueDate !== 'Não identificada' ? parseBrDateToSortKey(issueDate) : '0000-00-00';
+  const hasFutureDuplicate = declaredDuplicates.some((dup) => {
+    if (issueDate === 'Não identificada') return true;
+    const dueSortKey = parseBrDateToSortKey(dup.dueDate);
+    return dueSortKey > issueSortKey;
+  });
 
-  if ((hasNoDuplicates || allDueSameAsIssue) && cashMatch) {
+  if (isBoletoExemptBh) {
+    return {
+      paymentCondition: 'dispensado_bh',
+      paymentConditionLabel: 'Dispensado (Rede BH)',
+    };
+  }
+
+  if (hasFutureDuplicate) {
+    return {
+      paymentCondition: 'boleto',
+      paymentConditionLabel: 'Exige Boleto',
+    };
+  }
+
+  if (cashMatch) {
     return {
       paymentCondition: 'avista_pix',
       paymentConditionLabel: 'Sem Boleto (À Vista / Depósito / PIX)',
@@ -601,13 +618,13 @@ function classifyDanfePaymentCondition(
   if (declaredDuplicates.length > 0) {
     return {
       paymentCondition: 'boleto',
-      paymentConditionLabel: 'Com Boleto (Duplicata)',
+      paymentConditionLabel: 'Exige Boleto',
     };
   }
 
   return {
     paymentCondition: 'indefinido',
-    paymentConditionLabel: 'Sem Duplicata / Verificar Pagamento',
+    paymentConditionLabel: 'Conferir Pagamento (Sem Duplicata)',
   };
 }
 
@@ -663,11 +680,13 @@ export async function parseInvoicePdfFiles(
       combinedText,
     );
     const declaredDuplicates = extractDeclaredDuplicates(combinedText);
+    const isBoletoExemptBh = isSupermercadosBhName(customer.name);
     const paymentInfo = classifyDanfePaymentCondition(
       combinedText,
       issueDate,
       declaredDuplicates,
       cfopAudit.isBonificacao,
+      isBoletoExemptBh,
     );
 
     return {
@@ -690,7 +709,7 @@ export async function parseInvoicePdfFiles(
       operationLabel: cfopAudit.operationLabel,
       cfopValid: cfopAudit.valid,
       isBonificacao: cfopAudit.isBonificacao,
-      isBoletoExemptBh: isSupermercadosBhName(customer.name),
+      isBoletoExemptBh,
       paymentCondition: paymentInfo.paymentCondition,
       paymentConditionLabel: paymentInfo.paymentConditionLabel,
       paymentTermMatched: paymentInfo.paymentTermMatched,
@@ -1327,6 +1346,68 @@ function drawCoverPages(
     cursorY -= covBoxH + 10;
   }
 
+  // Missing Boleto Critical Alert Banner (Exige Boleto sem título encontrado)
+  if (summary.missingBoletoRecords.length > 0) {
+    const missingList = summary.missingBoletoRecords
+      .map(
+        (r) =>
+          `Pedido ${r.pedido} (NF ${r.nfNumber} - ${r.customerName} - ${formatCurrencyBRL(r.value)})`,
+      )
+      .join('; ');
+    const fullMissingMsg = sanitizePdfText(missingList);
+
+    const wrappedMissing: string[] = [];
+    let currentMissingLine = '';
+    for (const word of fullMissingMsg.split(' ')) {
+      const candidate = currentMissingLine ? `${currentMissingLine} ${word}` : word;
+      if (candidate.length > 106) {
+        if (currentMissingLine) wrappedMissing.push(currentMissingLine);
+        currentMissingLine = word;
+      } else {
+        currentMissingLine = candidate;
+      }
+    }
+    if (currentMissingLine) wrappedMissing.push(currentMissingLine);
+
+    const missingBoxH = 24 + wrappedMissing.length * 11;
+    if (cursorY - missingBoxH < 86) {
+      page = pdfDoc.addPage([595.28, 841.89]);
+      cursorY = height - 48;
+    }
+
+    page.drawRectangle({
+      x: margin,
+      y: cursorY - missingBoxH,
+      width: width - margin * 2,
+      height: missingBoxH,
+      color: rgb(0.996, 0.949, 0.949),
+      borderColor: rgb(0.996, 0.792, 0.792),
+      borderWidth: 1,
+    });
+    page.drawText(
+      sanitizePdfText(
+        `ATENCAO - NOTAS COM PAGAMENTO EM BOLETO SEM TITULO ENCONTRADO (${summary.missingBoletoRecords.length} ${summary.missingBoletoRecords.length === 1 ? 'NOTA' : 'NOTAS'})`,
+      ),
+      {
+        x: margin + 10,
+        y: cursorY - 14,
+        size: 7.4,
+        font: fontBold,
+        color: rgb(0.6, 0.106, 0.106),
+      },
+    );
+    wrappedMissing.forEach((lineText, idx) => {
+      page.drawText(lineText, {
+        x: margin + 10,
+        y: cursorY - 27 - idx * 11,
+        size: 7.4,
+        font: fontRegular,
+        color: rgb(0.6, 0.106, 0.106),
+      });
+    });
+    cursorY -= missingBoxH + 10;
+  }
+
   // Divergence Table OR Green All-Clear Badge
   if (summary.totalDivergenceIssues === 0) {
     page.drawRectangle({
@@ -1515,7 +1596,7 @@ function drawCoverPages(
       rec.status === 'divergencia'
         ? 'DIVERGENCIA'
         : rec.isBonificacao
-          ? 'OK (Bonif. 5910)'
+          ? `OK (Bonif. ${rec.cfop || '5910'})`
           : rec.isBoletoExemptBh
             ? 'OK - Dispensado (Rede BH)'
             : rec.boletos.length === 0 && rec.paymentCondition === 'avista_pix'

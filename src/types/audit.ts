@@ -2,11 +2,22 @@ export type CompanyCode = '0202' | '0301';
 
 export type FileSlotKey = 'nf0202' | 'nf0301' | 'boletos';
 
-export type AuditFilter = 'all' | 'with-boleto' | 'no-boleto' | 'cobertura' | 'divergencia';
+export type AuditFilter =
+  | 'all'
+  | 'with-boleto'
+  | 'no-boleto'
+  | 'cobertura'
+  | 'missing-boleto'
+  | 'divergencia';
 
 export type InvoiceStatus = 'ok' | 'cobertura' | 'divergencia';
 
-export type PaymentCondition = 'boleto' | 'bonificacao' | 'avista_pix' | 'indefinido';
+export type PaymentCondition =
+  | 'boleto'
+  | 'dispensado_bh'
+  | 'bonificacao'
+  | 'avista_pix'
+  | 'indefinido';
 
 export const COMPANY_CONFIG: Record<
   CompanyCode,
@@ -145,9 +156,11 @@ export interface AuditSummary {
     withBoleto: number;
     noBoleto: number;
     cobertura: number;
+    missingBoleto: number;
     divergencia: number;
   };
   coverageRecords: InvoiceRecord[];
+  missingBoletoRecords: InvoiceRecord[];
   divergenceRecords: InvoiceRecord[];
   unmatchedBoletos: BoletoItem[];
   totalDivergenceIssues: number;

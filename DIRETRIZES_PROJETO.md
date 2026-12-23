@@ -58,18 +58,22 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
 Validar cada item/nota contra a tabela oficial da operação:
 - **CFOP `5401`:** Deve corresponder a `VENDA PRODUCAO ESTAB` (Venda c/ ST).
 - **CFOP `5405`:** Deve corresponder a `VENDA MERC. RECEB.TERC` (Revenda Substituído).
-- **CFOP `5910`:** Deve corresponder a `REMESSA EM BONIFICACAO` (Doação ou Brinde). **Isento de boleto** — a ausência de boleto neste CFOP é status **OK (Bonificação)** e NÃO deve ser tratada como erro de boleto faltando.
+- **CFOP `5910` / `6910`:** Deve corresponder a `REMESSA EM BONIFICACAO` (Doação ou Brinde). **Isento de boleto** (`Bonificação (Isento)`) — a ausência de boleto neste CFOP é status **OK • Bonificação (Isento)** e NÃO deve ser tratada como erro de boleto faltando.
 - **Divergência de CFOP:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
 
 Classificação automática da condição de pagamento na leitura da DANFE:
-1. **Caso 1 — Com Boleto (Duplicata):** Possui parcelas no quadro `FATURA/DUPLICATAS` (ex.: `001 | 18/01/2027 | 3.644,19`) com vencimento futuro — exige pareamento com o(s) boleto(s) correspondente(s).
-2. **Caso 2 — Bonificação / Troca (`CFOP 5910` ou remessa não onerosa):** Isento de cobrança (`Status: OK • Bonificação`).
-3. **Caso 3 — Pagamento À Vista / Depósito / PIX:** Quando `FATURA/DUPLICATAS` estiver vazio (ou com vencimento igual à data de emissão sem título bancário) E o texto da DANFE (`INFORMAÇÕES COMPLEMENTARES` ou `FATURA`) contiver termos como `A VISTA`, `À VISTA`, `DEPOSITO`, `DEPÓSITO`, `PIX`, `DINHEIRO`, `TRANSFERENCIA`, `TED` ou `ANTECIPADO`: classificar como **`Sem Boleto (À Vista / Depósito / PIX)`** com selo neutro/informativo e **NÃO** registrar como erro no Índice de Divergências.
-4. **Caso 4 — Venda sem Duplicata e sem Identificação:** Se for CFOP de venda (`5401` / `5405`), não houver duplicata nem termos de à vista/depósito/PIX, registrar no Índice de Divergências como: `"Venda sem duplicata e sem condição à vista/depósito identificada — verificar forma de pagamento"`.
+1. **Caso 1 — Pagamento via Boleto (`Exige Boleto` vs `Dispensado (Rede BH)`):** Quando a nota NÃO for bonificação (`CFOP != 5910 / 6910`) e possuir parcelas no quadro `FATURA/DUPLICATAS` (ex.: `001 | 18/01/2027 | 3.644,19`) com vencimento posterior à data de emissão:
+   - Se o destinatário pertencer à rede **Supermercados BH** (`SUPERMERCADOS BH`, `SUPERMERCADO BH`, `BH SUPERMERCADO`), classificar como **`Dispensado (Rede BH)`** (não exige boleto físico e não gera alerta).
+   - Para todos os demais clientes, classificar como **`Exige Boleto`**, exigindo pareamento obrigatório com todos os títulos declarados.
+2. **Caso 2 — Bonificação / Troca (`CFOP 5910` ou `6910`):** Classificar como **`Bonificação (Isento)`**, dispensando boleto sem alerta.
+3. **Caso 3 — Pagamento À Vista / Depósito / PIX:** Quando `FATURA/DUPLICATAS` estiver vazio (ou sem duplicata bancária posterior à emissão) E o texto da DANFE (`INFORMAÇÕES COMPLEMENTARES` ou `FATURA`) contiver termos como `A VISTA`, `À VISTA`, `DEPOSITO`, `DEPÓSITO`, `PIX`, `DINHEIRO`, `TRANSFERENCIA`, `TED` ou `ANTECIPADO`: classificar como **`Sem Boleto (À Vista / Depósito / PIX)`** com selo neutro/informativo e **NÃO** registrar como erro ou alerta.
+4. **Caso 4 — Venda sem Duplicata e sem Identificação:** Se for CFOP de venda (`5401` / `5405`), não houver duplicata nem termos de à vista/depósito/PIX, registrar no Índice de Divergências como **`Conferir Pagamento (Sem Duplicata)`**.
 5. **Caso 5 — Exceção Rede Supermercados BH (Identificação Exclusiva pelo Nome — Todas as Lojas/CNPJs):**
    - Qualquer DANFE (Destinatário) ou Boleto (Pagador/Sacado) cujo nome contenha `SUPERMERCADOS BH`, `SUPERMERCADO BH` ou `BH SUPERMERCADO` (insensível a maiúsculas/minúsculas, acentos ou espaços extras), independentemente do CNPJ da filial, é automaticamente tratado pela regra da Rede BH:
    - **Na Nota Fiscal:** Mantém a NF normalmente na carga, nos totais de peso/volumes/valor e na regra de **Cópia para Cobertura da Empresa `0301` (`DISTRIBUIDORA IGARAPE`)**, não anexa boletos após essas notas nos PDFs de saída, exibe o status **`OK • Boleto Dispensado (Rede BH)`** e não gera erro por falta de boleto.
    - **Nos Boletos:** Qualquer boleto cujo pagador corresponda à Rede BH é automaticamente ignorado na geração dos PDFs de saída e não aparece no Índice de Divergências como `"Boleto sem NF vinculada"`.
+6. **Banner de Alerta Crítico — Notas com Pagamento em Boleto Sem Título Encontrado:**
+   - Sempre que 1 ou mais notas classificadas como **`Exige Boleto`** ficarem sem boleto vinculado (ou com parcelas faltando em relação às duplicatas declaradas), exibir banner vermelho em destaque no painel (**`Atenção — Notas com Pagamento em Boleto Sem Título Encontrado (X nota(s))`**) listando cada pedido clicável no formato `Pedido XXXXX (NF XXXXXXXX — NOME DO CLIENTE • R$ X.XXX,XX)` e habilitar o filtro rápido **`Boleto Faltando (X)`** na tabela.
 
 ## 5. Regras de Leitura e Pareamento dos Boletos (Banco do Brasil / TOTVS)
 - **Suporte a Múltiplos Arquivos PDF Simultâneos:** O Card 3 ("Boletos da Carga") aceita 1 ou múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando novos arquivos enviados sem duplicar arquivos com mesmo nome e tamanho.
@@ -91,6 +95,7 @@ Classificação automática da condição de pagamento na leitura da DANFE:
 Ao clicar em exportar o PDF completo, gerar um único arquivo com:
 1. **Página 1 — Folha de Rosto / Relatório Executivo de Auditoria:**
    - Cabeçalho com data/hora, espelho fiscal oficial completo (Razão Social, CNPJ, Inscrição Estadual, Endereço, Telefone e CRT) das empresas emitentes presentes na carga, e totais da carga (Qtd NFs `0202`, Qtd NFs `0301`, Qtd Boletos, Peso Bruto Total em kg e Volumes).
+   - **Bloco de Alerta Crítico (Boleto Não Encontrado):** Quando houver notas classificadas como `Exige Boleto` sem título correspondente, exibir quadro vermelho destacado na Página 1 com o título *ATENÇÃO — NOTAS COM PAGAMENTO EM BOLETO SEM TÍTULO ENCONTRADO* e a lista de `Pedido | NF | Cliente | Valor`.
    - **Bloco de Cópia para Cobertura (Destaque):** Lista explícita dos números de pedido extraídos (`/Num.Pedido:`) da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA` — CNPJ `33.240.107/0001-66`) que precisam de cópia na pasta de cobertura.
    - **Índice de Divergências / Erros:** Tabela listando `Pedido | NF | Cliente | Descrição do Possível Erro` (ou selo verde *"Nenhuma divergência encontrada — Carga 100% conferida"*).
    - **Resumo Ordenado da Rota:** Checklist sequencial de conferência rápida.

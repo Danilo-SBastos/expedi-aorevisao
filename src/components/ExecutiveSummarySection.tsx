@@ -142,6 +142,45 @@ export function ExecutiveSummarySection({
 
       {/* Stacked Callout Banners */}
       <div className="flex flex-col gap-2.5">
+        {/* Critical Red Banner: Notas com Pagamento em Boleto Sem Título Encontrado */}
+        {summary.missingBoletoRecords.length > 0 && (
+          <div
+            role="alert"
+            className="bg-error-container border border-error-border rounded-xl p-4 flex items-start gap-3"
+          >
+            <AlertTriangle
+              className="w-[22px] h-[22px] text-error shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+              <h3 className="font-title text-[15px] leading-5 font-semibold text-on-error-container">
+                Atenção — Notas com Pagamento em Boleto Sem Título Encontrado (
+                {summary.missingBoletoRecords.length}{' '}
+                {summary.missingBoletoRecords.length === 1 ? 'nota' : 'notas'})
+              </h3>
+              <ul className="flex flex-wrap gap-2">
+                {summary.missingBoletoRecords.map((rec) => (
+                  <li key={rec.id}>
+                    <button
+                      type="button"
+                      onClick={() => onLocateRecord(rec)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-card/90 border border-error-border text-on-error-container font-body text-[13px] leading-5 font-semibold hover:bg-surface-card hover:underline cursor-pointer text-left tabular-nums"
+                    >
+                      <span>
+                        Pedido {rec.pedido} (NF {rec.nfNumber} — {rec.customerName} •{' '}
+                        {formatCurrencyBRL(rec.value)})
+                        {rec.boletos.length > 0 && rec.declaredDuplicates.length > 1
+                          ? ` • ${rec.boletos.length}/${rec.declaredDuplicates.length} parc.`
+                          : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
         {/* Amber Warning Banner: Cobertura 0301 */}
         {summary.coverageRecords.length > 0 && (
           <div
