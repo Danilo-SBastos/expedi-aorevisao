@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { COMPANY_CONFIG, type BoletoItem, type InvoiceRecord } from '../types/audit';
+import { getBoletoRequiredDuplicates } from '../utils/auditEngine';
 import { formatCurrencyBRL, formatOrderNumber, formatWeightKg } from '../utils/formatters';
 
 interface InvoiceDetailDrawerProps {
@@ -307,10 +308,12 @@ export function InvoiceDetailDrawer({
                   {record.isBonificacao
                     ? `Nota de bonificação (CFOP ${record.cfop || '5910'}) isenta de cobrança bancária — Bonificação (Isento).`
                     : record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh'
-                      ? 'Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera divergência.'
-                      : record.declaredDuplicates.length > 0
-                        ? 'Exige Boleto — possui duplicata(s) em FATURA/DUPLICATAS, mas nenhum título correspondente foi encontrado nos PDFs enviados.'
-                        : `Sem Boleto (À Vista / Cond. BON / Sem Título) — quadro FATURA/DUPLICATAS vazio${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Não exige boleto e não gera divergência.`}
+                      ? 'OK • Boleto Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera divergência.'
+                      : record.paymentCondition === 'avista_d1'
+                        ? `Sem Boleto (À Vista / Entrega D+1) — parcela declarada com vencimento até 1 dia após a emissão (${record.issueDate}). Não exige boleto bancário e não gera divergência.`
+                        : getBoletoRequiredDuplicates(record).length > 0
+                          ? 'Exige Boleto — possui duplicata(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS, mas nenhum título correspondente foi encontrado nos PDFs enviados.'
+                          : `Sem Boleto (À Vista / Cond. BON / Sem Título) — quadro FATURA/DUPLICATAS vazio${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Não exige boleto e não gera divergência.`}
                 </p>
               </div>
             ) : (

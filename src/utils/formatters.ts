@@ -47,6 +47,20 @@ export function parseBrDateToSortKey(dateStr: string): string {
   return `${y}-${m}-${d}`;
 }
 
+export function diffDaysBetweenBrDates(issueDate: string, dueDate: string): number | null {
+  const issueMatch = issueDate.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  const dueMatch = dueDate.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (!issueMatch || !dueMatch) return null;
+
+  const [, id, im, iy] = issueMatch;
+  const [, dd, dm, dy] = dueMatch;
+  const issueMs = Date.UTC(Number(iy), Number(im) - 1, Number(id));
+  const dueMs = Date.UTC(Number(dy), Number(dm) - 1, Number(dd));
+  if (Number.isNaN(issueMs) || Number.isNaN(dueMs)) return null;
+
+  return Math.round((dueMs - issueMs) / 86_400_000);
+}
+
 export function normalizeDigits(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return '';

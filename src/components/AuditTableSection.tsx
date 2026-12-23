@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuditFilter, AuditSummary, InvoiceRecord } from '../types/audit';
+import { getBoletoRequiredDuplicates, isMissingBoletoRecord } from '../utils/auditEngine';
 import { formatCurrencyBRL, formatOrderNumber } from '../utils/formatters';
 
 interface AuditTableSectionProps {
@@ -292,7 +293,7 @@ export const AuditTableSection = memo(function AuditTableSection({
                                 ? 'bg-surface-subtle text-on-surface-muted'
                                 : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'bg-success-container/75 text-on-success-container'
-                                  : rec.declaredDuplicates.length > 0
+                                  : isMissingBoletoRecord(rec)
                                     ? 'bg-error-container text-on-error-container'
                                     : 'bg-primary-container/65 text-on-primary-container border border-primary/20'
                             }`}
@@ -300,10 +301,12 @@ export const AuditTableSection = memo(function AuditTableSection({
                             {rec.isBonificacao
                               ? 'Bonificação (Isento)'
                               : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
-                                ? 'Dispensado (Rede BH)'
-                                : rec.declaredDuplicates.length > 0
-                                  ? 'Exige Boleto (Não Encontrado)'
-                                  : 'Sem Boleto (À Vista / Cond. BON / Sem Título)'}
+                                ? 'OK • Boleto Dispensado (Rede BH)'
+                                : rec.paymentCondition === 'avista_d1'
+                                  ? 'Sem Boleto (À Vista / Entrega D+1)'
+                                  : isMissingBoletoRecord(rec)
+                                    ? 'Exige Boleto (Não Encontrado)'
+                                    : 'Sem Boleto (À Vista / Cond. BON / Sem Título)'}
                           </span>
                         ) : rec.boletos.length === 1 ? (
                           <div className="flex flex-col items-start gap-1">
@@ -314,13 +317,11 @@ export const AuditTableSection = memo(function AuditTableSection({
                                 {formatCurrencyBRL(rec.boletos[0].amount)}
                               </span>
                             </span>
-                            {!rec.isBonificacao &&
-                              !rec.isBoletoExemptBh &&
-                              rec.declaredDuplicates.length > rec.boletos.length && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
-                                  Exige Boleto ({rec.boletos.length}/{rec.declaredDuplicates.length} parc.)
-                                </span>
-                              )}
+                            {isMissingBoletoRecord(rec) && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
+                                Exige Boleto ({rec.boletos.length}/{getBoletoRequiredDuplicates(rec).length} parc.)
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <div className="flex flex-col items-start gap-1">
@@ -333,13 +334,11 @@ export const AuditTableSection = memo(function AuditTableSection({
                                 {formatCurrencyBRL(b.amount)}
                               </span>
                             ))}
-                            {!rec.isBonificacao &&
-                              !rec.isBoletoExemptBh &&
-                              rec.declaredDuplicates.length > rec.boletos.length && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
-                                  Exige Boleto ({rec.boletos.length}/{rec.declaredDuplicates.length} parc.)
-                                </span>
-                              )}
+                            {isMissingBoletoRecord(rec) && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-error-container text-on-error-container font-label text-[11px] font-semibold tabular-nums whitespace-nowrap">
+                                Exige Boleto ({rec.boletos.length}/{getBoletoRequiredDuplicates(rec).length} parc.)
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -388,9 +387,11 @@ export const AuditTableSection = memo(function AuditTableSection({
                                 ? 'OK • Bonificação (Isento)'
                                 : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'OK • Boleto Dispensado (Rede BH)'
-                                  : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
-                                    ? 'OK (À Vista / Cond. BON)'
-                                    : 'OK'}
+                                  : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
+                                    ? 'OK (À Vista / D+1)'
+                                    : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
+                                      ? 'OK (À Vista / Cond. BON)'
+                                      : 'OK'}
                             </span>
                           </span>
                         )}

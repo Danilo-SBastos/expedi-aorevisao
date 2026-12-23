@@ -17,6 +17,7 @@ export type PaymentCondition =
   | 'dispensado_bh'
   | 'bonificacao'
   | 'avista_pix'
+  | 'avista_d1'
   | 'indefinido';
 
 export const COMPANY_CONFIG: Record<

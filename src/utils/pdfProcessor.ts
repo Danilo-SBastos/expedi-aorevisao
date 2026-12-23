@@ -14,6 +14,7 @@ import {
 } from '../types/audit';
 import { validateCfopAndNatureza } from './auditEngine';
 import {
+  diffDaysBetweenBrDates,
   formatCnpjOrCpf,
   formatCurrencyBRL,
   formatOrderNumber,
@@ -551,8 +552,33 @@ export async function inspectUploadedPdfFile(
   };
 }
 
+function extractIssueDate(lines: string[], text: string): string {
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/DATA\s+D[AE]\s+EMISS[ÃA]O/i.test(lines[i])) {
+      const sameLine = lines[i].match(/DATA\s+D[AE]\s+EMISS[ÃA]O\D{0,25}(\d{2}\/\d{2}\/\d{4})/i);
+      if (sameLine?.[1]) return sameLine[1];
+      const nextLine = lines[i + 1] ?? '';
+      if (!/FATURA\s*\/?\s*DUPLICATAS/i.test(nextLine)) {
+        const nextMatch = nextLine.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+        if (nextMatch?.[1]) return nextMatch[1];
+        const nextTwo = lines[i + 2] ?? '';
+        if (!/FATURA\s*\/?\s*DUPLICATAS/i.test(nextTwo)) {
+          const nextTwoMatch = nextTwo.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+          if (nextTwoMatch?.[1]) return nextTwoMatch[1];
+        }
+      }
+    }
+  }
+  const protoMatch = text.match(/PROTOCOLO[\s\S]{0,80}?(\d{2}\/\d{2}\/\d{4})/i);
+  if (protoMatch?.[1]) return protoMatch[1];
+
+  const fallback = text.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
+  return fallback?.[1] ?? 'Não identificada';
+}
+
 function classifyDanfePaymentCondition(
   combinedText: string,
+  issueDate: string,
   declaredDuplicates: DeclaredDuplicate[],
   isBonificacao: boolean,
   isBoletoExemptBh: boolean,
@@ -561,6 +587,7 @@ function classifyDanfePaymentCondition(
   paymentConditionLabel: string;
   paymentTermMatched?: string;
 } {
+  // Caso 1 — Bonificação / Remessa Não Onerosa (CFOP 5910 ou 6910)
   if (isBonificacao) {
     return {
       paymentCondition: 'bonificacao',
@@ -568,41 +595,54 @@ function classifyDanfePaymentCondition(
     };
   }
 
+  // Caso 2 — Quadro FATURA/DUPLICATAS vazio em notas de venda (CFOP 5401 / 5405)
+  if (declaredDuplicates.length === 0) {
+    const faturaSliceMatch = combinedText.match(
+      /FATURA\s*\/?\s*DUPLICATAS([\s\S]{0,600}?)(?:TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO)/i,
+    );
+    const infoCompMatch = combinedText.match(
+      /(?:DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES)([\s\S]*)/i,
+    );
+    const prioritizedSections = [faturaSliceMatch?.[1] ?? '', infoCompMatch?.[1] ?? '']
+      .filter(Boolean)
+      .join('\n');
+    const textToSearch = normalizeTextUpper(prioritizedSections || combinedText);
+    const cashMatch = textToSearch.match(
+      /\b(A\s+VISTA|COND\.?\s*BON|BONIFICACAO|DEPOSITO|PIX|DINHEIRO|TRANSFERENCIA|TED|ANTECIPADO)\b/,
+    );
+
+    return {
+      paymentCondition: 'avista_pix',
+      paymentConditionLabel: 'Sem Boleto (À Vista / Cond. BON / Sem Título)',
+      paymentTermMatched: cashMatch?.[1],
+    };
+  }
+
+  // Caso 3 — Venda À Vista / Pagamento na Entrega (prazo <= 1 dia em FATURA/DUPLICATAS)
+  const hasBoletoTermDuplicate = declaredDuplicates.some((dup) => {
+    const diffDays = diffDaysBetweenBrDates(issueDate, dup.dueDate);
+    if (diffDays === null) return true; // Se data de emissão não puder ser lida, mantém verificação por segurança
+    return diffDays >= 2;
+  });
+
+  if (!hasBoletoTermDuplicate) {
+    return {
+      paymentCondition: 'avista_d1',
+      paymentConditionLabel: 'Sem Boleto (À Vista / Entrega D+1)',
+    };
+  }
+
+  // Caso 4 — Boleto Bancário Real (prazo >= 2 dias em FATURA/DUPLICATAS)
   if (isBoletoExemptBh) {
     return {
       paymentCondition: 'dispensado_bh',
-      paymentConditionLabel: 'Dispensado (Rede BH)',
+      paymentConditionLabel: 'OK • Boleto Dispensado (Rede BH)',
     };
   }
 
-  if (declaredDuplicates.length > 0) {
-    return {
-      paymentCondition: 'boleto',
-      paymentConditionLabel: 'Exige Boleto',
-    };
-  }
-
-  const faturaSliceMatch = combinedText.match(
-    /FATURA\s*\/?\s*DUPLICATAS([\s\S]{0,600}?)(?:TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO)/i,
-  );
-  const infoCompMatch = combinedText.match(
-    /(?:DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES)([\s\S]*)/i,
-  );
-
-  const prioritizedSections = [faturaSliceMatch?.[1] ?? '', infoCompMatch?.[1] ?? '']
-    .filter(Boolean)
-    .join('\n');
-
-  const textToSearch = normalizeTextUpper(prioritizedSections || combinedText);
-  const cashMatch = textToSearch.match(
-    /\b(A\s+VISTA|COND\.?\s*BON|BONIFICACAO|DEPOSITO|PIX|DINHEIRO|TRANSFERENCIA|TED|ANTECIPADO)\b/,
-  );
-
-  // Regra TOTVS: quadro FATURA/DUPLICATAS vazio = Sem Boleto (À Vista / Cond. BON / Sem Título), sem erro
   return {
-    paymentCondition: 'avista_pix',
-    paymentConditionLabel: 'Sem Boleto (À Vista / Cond. BON / Sem Título)',
-    paymentTermMatched: cashMatch?.[1],
+    paymentCondition: 'boleto',
+    paymentConditionLabel: 'Exige Boleto',
   };
 }
 
@@ -645,8 +685,7 @@ export async function parseInvoicePdfFiles(
     const nfNumber = group.nfNumber || padNf(String(idx + 1));
     const nfNormalized = normalizeDigits(nfNumber);
     const serieMatch = combinedText.match(/S[ÉE]RIE\s*[:.]?\s*(\d{1,3})/i);
-    const dateMatch = firstPage.text.match(/\b(\d{2}\/\d{2}\/\d{4})\b/);
-    const issueDate = dateMatch ? dateMatch[1] : 'Não identificada';
+    const issueDate = extractIssueDate(firstPage.lines, firstPage.text);
 
     const customer = extractCustomerInfo(firstPage.lines, issuerCnpj);
     const naturezaOperacao = extractNaturezaOperacao(firstPage.lines);
@@ -661,6 +700,7 @@ export async function parseInvoicePdfFiles(
     const isBoletoExemptBh = isSupermercadosBhName(customer.name);
     const paymentInfo = classifyDanfePaymentCondition(
       combinedText,
+      issueDate,
       declaredDuplicates,
       cfopAudit.isBonificacao,
       isBoletoExemptBh,
@@ -1576,11 +1616,13 @@ function drawCoverPages(
           ? `OK (Bonif. ${rec.cfop || '5910'})`
           : rec.isBoletoExemptBh
             ? 'OK - Dispensado (Rede BH)'
-            : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
-              ? 'Sem Boleto (A Vista/BON)'
-              : rec.boletos.length === 1
-                ? `1x ${rec.boletos[0].dueDate}`
-                : `${rec.boletos.length} parcelas`;
+            : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
+              ? 'Sem Boleto (A Vista/D+1)'
+              : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
+                ? 'Sem Boleto (A Vista/BON)'
+                : rec.boletos.length === 1
+                  ? `1x ${rec.boletos[0].dueDate}`
+                  : `${rec.boletos.length} parcelas`;
 
     page.drawText(sanitizePdfText(bolSummary), {
       x: margin + 428,
@@ -1590,7 +1632,9 @@ function drawCoverPages(
       color:
         rec.status === 'divergencia'
           ? rgb(0.86, 0.15, 0.15)
-          : rec.isBonificacao || (rec.boletos.length === 0 && rec.declaredDuplicates.length === 0)
+          : rec.isBonificacao ||
+              (rec.boletos.length === 0 &&
+                (rec.paymentCondition === 'avista_d1' || rec.declaredDuplicates.length === 0))
             ? rgb(0.39, 0.45, 0.55)
             : rgb(0.02, 0.52, 0.36),
     });

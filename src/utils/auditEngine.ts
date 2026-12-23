@@ -5,6 +5,7 @@ import type {
   InvoiceRecord,
 } from '../types/audit';
 import {
+  diffDaysBetweenBrDates,
   formatCnpjOrCpf,
   formatCurrencyBRL,
   isSupermercadosBhName,
@@ -85,18 +86,27 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
   };
 }
 
+export function getBoletoRequiredDuplicates(record: InvoiceRecord) {
+  return record.declaredDuplicates.filter((dup) => {
+    const diffDays = diffDaysBetweenBrDates(record.issueDate, dup.dueDate);
+    return diffDays === null || diffDays >= 2;
+  });
+}
+
 export function isMissingBoletoRecord(record: InvoiceRecord): boolean {
   if (
     record.isBonificacao ||
     record.isBoletoExemptBh ||
-    record.paymentCondition === 'dispensado_bh'
+    record.paymentCondition === 'dispensado_bh' ||
+    record.paymentCondition === 'avista_d1'
   ) {
     return false;
   }
-  if (record.declaredDuplicates.length === 0) {
+  const requiredDuplicates = getBoletoRequiredDuplicates(record);
+  if (requiredDuplicates.length === 0) {
     return false;
   }
-  return record.boletos.length < record.declaredDuplicates.length;
+  return record.boletos.length < requiredDuplicates.length;
 }
 
 export function computeRecordStatus(record: InvoiceRecord): InvoiceRecord['status'] {
@@ -121,26 +131,25 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
   }
 
   if (!record.isBonificacao) {
+    const requiredDuplicates = getBoletoRequiredDuplicates(record);
+
     if (
       (record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh') &&
       record.boletos.length === 0
     ) {
       // Rede Supermercados BH (todas as filiais/CNPJs): boleto dispensado na conferência e impressão
     } else if (record.boletos.length === 0) {
-      if (record.declaredDuplicates.length > 0) {
-        // Apenas exige boleto quando há duplicata(s) declarada(s) em FATURA/DUPLICATAS
+      if (requiredDuplicates.length > 0) {
+        // Caso 4: apenas exige boleto quando há duplicata(s) com prazo >= 2 dias em FATURA/DUPLICATAS
         reasons.push(
-          `Exige Boleto (${record.cfop || 'NF'}): ${record.declaredDuplicates.length} duplicata(s) declarada(s) em FATURA/DUPLICATAS, mas nenhum boleto encontrado nos PDFs.`,
+          `Exige Boleto (${record.cfop || 'NF'}): ${requiredDuplicates.length} duplicata(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS, mas nenhum boleto encontrado nos PDFs.`,
         );
       }
-      // Quadro FATURA/DUPLICATAS vazio = Sem Boleto (À Vista / Cond. BON / Sem Título), sem divergência
+      // Casos 2 e 3: FATURA/DUPLICATAS vazio ou vencimento <= 1 dia (À Vista / Entrega D+1 / Cond. BON), sem divergência
     } else {
-      if (
-        record.declaredDuplicates.length > 1 &&
-        record.boletos.length < record.declaredDuplicates.length
-      ) {
+      if (requiredDuplicates.length > 1 && record.boletos.length < requiredDuplicates.length) {
         reasons.push(
-          `Parcelas incompletas: DANFE declara ${record.declaredDuplicates.length} duplicata(s), mas apenas ${record.boletos.length} boleto(s) encontrado(s).`,
+          `Parcelas incompletas: DANFE declara ${requiredDuplicates.length} duplicata(s) com prazo ≥ 2 dias, mas apenas ${record.boletos.length} boleto(s) encontrado(s).`,
         );
       }
 
@@ -230,7 +239,8 @@ export function matchesAuditFilter(record: InvoiceRecord, filter: AuditFilter): 
           record.isBoletoExemptBh ||
           record.paymentCondition === 'dispensado_bh' ||
           record.paymentCondition === 'avista_pix' ||
-          record.declaredDuplicates.length === 0)
+          record.paymentCondition === 'avista_d1' ||
+          getBoletoRequiredDuplicates(record).length === 0)
       );
     default:
       return true;
@@ -401,7 +411,8 @@ export function computeAuditSummary(
       !r.isBonificacao &&
       !r.isBoletoExemptBh &&
       r.paymentCondition !== 'dispensado_bh' &&
-      (r.declaredDuplicates.length > 0 || r.boletos.length > 0),
+      r.paymentCondition !== 'avista_d1' &&
+      (getBoletoRequiredDuplicates(r).length > 0 || r.boletos.length > 0),
   ).length;
   const pairedNfsCount = records.filter(
     (r) => !r.isBonificacao && !r.isBoletoExemptBh && r.boletos.length > 0,
