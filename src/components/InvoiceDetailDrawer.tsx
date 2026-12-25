@@ -13,7 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import { COMPANY_CONFIG, type BoletoItem, type InvoiceRecord } from '../types/audit';
-import { getBoletoRequiredDuplicates, isMissingBoletoRecord } from '../utils/auditEngine';
+import {
+  getBoletoRequiredDuplicates,
+  getExemptEmptyCfopLabel,
+  isMissingBoletoRecord,
+} from '../utils/auditEngine';
 import { formatCurrencyBRL, formatOrderNumber, formatWeightKg } from '../utils/formatters';
 
 interface InvoiceDetailDrawerProps {
@@ -318,14 +322,14 @@ export function InvoiceDetailDrawer({
                   }`}
                 >
                   {record.isBonificacao
-                    ? `Nota de bonificação (CFOP ${record.cfop || '5910'}) isenta de cobrança bancária — Bonificação (Isento).`
+                    ? `Nota de ${record.operationLabel} (CFOP ${record.cfop || '5910'}) isenta de cobrança bancária — ${getExemptEmptyCfopLabel(record.cfop)}.`
                     : record.isBoletoExemptBh || record.paymentCondition === 'dispensado_bh'
                       ? 'OK • Boleto Dispensado (Rede BH) — cliente identificado pela rede Supermercados BH; não exige boleto na carga nem gera aviso.'
                       : record.paymentCondition === 'avista_d1'
                         ? `Sem Boleto (À Vista / Entrega D+1) — parcela declarada com vencimento até 1 dia após a emissão (${record.issueDate}). Não exige boleto bancário e não gera divergência.`
                         : getBoletoRequiredDuplicates(record).length > 0
                           ? 'Sem Boleto Anexo (Conferir: Depósito/Cheque ou Boleto Faltante) — parcela(s) com prazo ≥ 2 dias em FATURA/DUPLICATAS sem título localizado nos PDFs enviados. Verifique se o pagamento é via Depósito/Cheque ou se faltou baixar o boleto.'
-                          : `Sem Boleto (À Vista / Cond. BON / Sem Título) — quadro FATURA/DUPLICATAS vazio${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Não exige boleto e não gera divergência.`}
+                          : `${getExemptEmptyCfopLabel(record.cfop)} — CFOP ${record.cfop} (${record.operationLabel}) sem duplicata em FATURA/DUPLICATAS${record.paymentTermMatched ? ` (termo identificado: "${record.paymentTermMatched}")` : ''}. Operação padrão válida, sem divergência.`}
                 </p>
               </div>
             ) : (

@@ -541,7 +541,7 @@ export default function App() {
         onClearLoad={handleClearLoad}
       />
 
-      <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-4 flex flex-col gap-8">
+      <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-6 flex flex-col gap-10">
         <FileUploadSection
           filesBySlot={filesBySlot}
           isProcessing={isProcessing}

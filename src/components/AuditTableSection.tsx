@@ -9,7 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import type { AuditFilter, AuditSummary, InvoiceRecord } from '../types/audit';
-import { getBoletoRequiredDuplicates, isMissingBoletoRecord } from '../utils/auditEngine';
+import {
+  getBoletoRequiredDuplicates,
+  getExemptEmptyCfopLabel,
+  isMissingBoletoRecord,
+} from '../utils/auditEngine';
 import { formatCurrencyBRL, formatOrderNumber } from '../utils/formatters';
 
 interface AuditTableSectionProps {
@@ -291,7 +295,7 @@ export const AuditTableSection = memo(function AuditTableSection({
                         {rec.boletos.length === 0 ? (
                           <span
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded font-label text-[12px] leading-4 font-semibold ${
-                              rec.isBonificacao
+                              rec.isBonificacao || rec.declaredDuplicates.length === 0
                                 ? 'bg-surface-subtle text-on-surface-muted whitespace-nowrap'
                                 : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'bg-success-container/75 text-on-success-container whitespace-nowrap'
@@ -301,14 +305,14 @@ export const AuditTableSection = memo(function AuditTableSection({
                             }`}
                           >
                             {rec.isBonificacao
-                              ? 'Bonificação (Isento)'
+                              ? getExemptEmptyCfopLabel(rec.cfop)
                               : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                 ? 'OK • Boleto Dispensado (Rede BH)'
                                 : rec.paymentCondition === 'avista_d1'
                                   ? 'Sem Boleto (À Vista / Entrega D+1)'
                                   : isMissingBoletoRecord(rec)
                                     ? 'Sem Boleto Anexo (Conferir: Depósito/Cheque ou Boleto Faltante)'
-                                    : 'Sem Boleto (À Vista / Cond. BON / Sem Título)'}
+                                    : getExemptEmptyCfopLabel(rec.cfop)}
                           </span>
                         ) : rec.boletos.length === 1 ? (
                           <div className="flex flex-col items-start gap-1">
@@ -398,13 +402,13 @@ export const AuditTableSection = memo(function AuditTableSection({
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>
                               {rec.isBonificacao
-                                ? 'OK • Bonificação (Isento)'
+                                ? getExemptEmptyCfopLabel(rec.cfop)
                                 : rec.isBoletoExemptBh || rec.paymentCondition === 'dispensado_bh'
                                   ? 'OK • Boleto Dispensado (Rede BH)'
                                   : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
                                     ? 'OK (À Vista / D+1)'
                                     : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
-                                      ? 'OK (À Vista / Cond. BON)'
+                                      ? getExemptEmptyCfopLabel(rec.cfop)
                                       : rec.boletos.length > 0
                                         ? 'Pareado (Boleto Anexo)'
                                         : 'OK'}

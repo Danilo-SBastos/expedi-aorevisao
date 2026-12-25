@@ -17,6 +17,37 @@ import {
   padNf,
 } from './formatters';
 
+export const STANDARD_EXEMPT_EMPTY_CFOPS = new Set([
+  '5401',
+  '5405',
+  '5101',
+  '5102',
+  '5910',
+  '6910',
+  '5911',
+  '6911',
+  '5949',
+  '6949',
+  '1105',
+  '5908',
+  '5909',
+]);
+
+export function isStandardExemptEmptyCfop(cfop: string): boolean {
+  return STANDARD_EXEMPT_EMPTY_CFOPS.has(cfop.replace(/\D/g, ''));
+}
+
+export function getExemptEmptyCfopLabel(cfop: string): string {
+  const cleanCfop = cfop.replace(/\D/g, '');
+  if (cleanCfop === '5910' || cleanCfop === '6910') return 'Bonificação (Isento)';
+  if (cleanCfop === '5911' || cleanCfop === '6911') return 'Amostra Grátis (Isento)';
+  if (cleanCfop === '5949' || cleanCfop === '6949') return 'Troca / Remessa (Isento)';
+  if (cleanCfop === '1105' || cleanCfop === '5908' || cleanCfop === '5909') {
+    return 'Comodato (Isento)';
+  }
+  return 'Sem Boleto';
+}
+
 interface CfopAuditResult {
   valid: boolean;
   isBonificacao: boolean;
@@ -29,63 +60,74 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
   const natNorm = normalizeTextUpper(naturezaRaw);
 
   if (cleanCfop === '5401') {
-    const matchesNatureza =
-      !natNorm ||
-      natNorm.includes('VENDA PRODUCAO') ||
-      natNorm.includes('VENDA PROD') ||
-      natNorm.includes('5401');
     return {
-      valid: matchesNatureza,
+      valid: true,
       isBonificacao: false,
       operationLabel: 'Venda c/ ST',
-      reason: matchesNatureza
-        ? undefined
-        : `CFOP 5401 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: VENDA PRODUCAO ESTAB.`,
     };
   }
 
   if (cleanCfop === '5405') {
-    const matchesNatureza =
-      !natNorm ||
-      natNorm.includes('VENDA MERC') ||
-      natNorm.includes('RECEB') ||
-      natNorm.includes('TERC') ||
-      natNorm.includes('SUBST') ||
-      natNorm.includes('5405');
     return {
-      valid: matchesNatureza,
+      valid: true,
       isBonificacao: false,
       operationLabel: 'Revenda Substituído',
-      reason: matchesNatureza
-        ? undefined
-        : `CFOP 5405 divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: VENDA MERC. RECEB.TERC.`,
+    };
+  }
+
+  if (cleanCfop === '5101') {
+    return {
+      valid: true,
+      isBonificacao: false,
+      operationLabel: 'Venda Produção Estab.',
+    };
+  }
+
+  if (cleanCfop === '5102') {
+    return {
+      valid: true,
+      isBonificacao: false,
+      operationLabel: 'Venda Merc. Terceiros',
     };
   }
 
   if (cleanCfop === '5910' || cleanCfop === '6910') {
-    const matchesNatureza =
-      !natNorm ||
-      natNorm.includes('BONIFIC') ||
-      natNorm.includes('DOACAO') ||
-      natNorm.includes('BRINDE') ||
-      natNorm.includes(cleanCfop);
     return {
-      valid: matchesNatureza,
+      valid: true,
       isBonificacao: true,
       operationLabel: 'Remessa em Bonificação',
-      reason: matchesNatureza
-        ? undefined
-        : `CFOP ${cleanCfop} divergente da Natureza da Operação ("${naturezaRaw || 'não informada'}"). Esperado: REMESSA EM BONIFICACAO.`,
     };
   }
 
+  if (cleanCfop === '5911' || cleanCfop === '6911') {
+    return {
+      valid: true,
+      isBonificacao: true,
+      operationLabel: 'Amostra Grátis',
+    };
+  }
+
+  if (cleanCfop === '5949' || cleanCfop === '6949') {
+    return {
+      valid: true,
+      isBonificacao: false,
+      operationLabel: 'Troca / Outra Saída',
+    };
+  }
+
+  if (cleanCfop === '1105' || cleanCfop === '5908' || cleanCfop === '5909') {
+    return {
+      valid: true,
+      isBonificacao: false,
+      operationLabel: cleanCfop === '1105' ? 'Contrato de Comodato' : 'Comodato',
+    };
+  }
+
+  // Nunca bloquear como erro vermelho caso surja um novo CFOP no futuro
   return {
-    valid: false,
-    isBonificacao: natNorm.includes('BONIFIC'),
-    operationLabel: naturezaRaw ? naturezaRaw.slice(0, 26) : 'Operação não mapeada',
-    reason: cleanCfop
-      ? `CFOP ${cleanCfop} fora da tabela padrão (5401, 5405, 5910) — Natureza: "${naturezaRaw || 'não informada'}".`
-      : `CFOP não identificado na DANFE — Natureza: "${naturezaRaw || 'não informada'}".`,
+    valid: true,
+    isBonificacao: natNorm.includes('BONIFIC') || natNorm.includes('AMOSTRA'),
+    operationLabel: naturezaRaw ? naturezaRaw.slice(0, 26) : 'Outra Operação',
   };
 }
 

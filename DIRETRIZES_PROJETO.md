@@ -55,26 +55,30 @@ O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **excl
   - Número do Pedido (`/Num.Pedido: XXXXXX`) presente nas Informações Complementares.
 
 ## 4. Auditoria de CFOP x Natureza da Operação e Condição de Pagamento
-Validar cada item/nota contra a tabela oficial da operação:
-- **CFOP `5401`:** Deve corresponder a `VENDA PRODUCAO ESTAB` (Venda c/ ST).
-- **CFOP `5405`:** Deve corresponder a `VENDA MERC. RECEB.TERC` (Revenda Substituído).
-- **CFOP `5910` / `6910`:** Deve corresponder a `REMESSA EM BONIFICACAO` (Doação ou Brinde). **Isento de boleto** (`Bonificação (Isento)`) — a ausência de boleto neste CFOP é status **OK • Bonificação (Isento)** e NÃO deve ser tratada como erro de boleto faltando.
-- **Divergência de CFOP:** Se o código CFOP não condizer com a Natureza da Operação, ou se houver CFOP desconhecido, registrar no **Índice de Divergências**.
+Reconhecer como **operações padrão válidas da empresa (isentas de boleto quando sem duplicata e NUNCA gerando divergência)**:
+- **Vendas:** `5401` (Venda c/ ST), `5405` (Revenda Substituído), `5101` (Venda Produção Estab.), `5102` (Venda Merc. Terceiros / Garrafão Vasilhame PP).
+- **Bonificação e Amostra:** `5910`, `6910` (`Bonificação (Isento)`), `5911`, `6911` (`Amostra Grátis (Isento)`).
+- **Troca, Comodato e Outras Remessas:** `5949`, `6949` (`Troca / Remessa (Isento)`), `1105`, `5908`, `5909` (`Comodato (Isento)`).
+- **CFOPs Futuros / Não Mapeados com `FATURA/DUPLICATAS` vazio:** Nunca bloquear como erro vermelho; classificar de forma neutra (`Sem Boleto`).
+- **Divergência / Painel Vermelho:** Exibido **exclusivamente** quando houver inconsistência real grave de conferência (ex.: falha ao ler o PDF, boleto enviado sem NF correspondente, divergência cadastral de CNPJ/CPF entre NF e boleto ou divergência de valor).
 
 Classificação definitiva da condição de pagamento na leitura da DANFE (Regra TOTVS):
-1. **Caso 1 — Bonificação / Remessa Não Onerosa (`CFOP 5910` ou `6910`):**
-   - Classificar como **`Bonificação (Isento)`**. Não exige boleto e não gera alerta.
-2. **Caso 2 — Quadro `FATURA/DUPLICATAS` Vazio em Notas de Venda (`CFOP 5401` / `5405`):**
-   - Quando uma venda é fechada sem título financeiro (ex.: à vista/PIX/dinheiro ou vendedor lançando condição de pagamento `BON` com TES de venda `511`), o quadro `FATURA/DUPLICATAS` sai em branco. Classificar como **`Sem Boleto (À Vista / Cond. BON / Sem Título)`** com selo visual neutro/informativo (azul ou cinza), **NUNCA** gerando erro ou item no Índice de Divergências.
+1. **Caso 1 — Bonificação / Amostra Grátis (`CFOP 5910`, `6910`, `5911`, `6911`):**
+   - Classificar como **`Bonificação (Isento)`** (`5910`/`6910`) ou **`Amostra Grátis (Isento)`** (`5911`/`6911`). Não exige boleto e não gera alerta.
+2. **Caso 2 — Quadro `FATURA/DUPLICATAS` Vazio:**
+   - Em `5949` / `6949`: **`Troca / Remessa (Isento)`** (selo neutro).
+   - Em `1105` / `5908` / `5909`: **`Comodato (Isento)`** (selo neutro).
+   - Em `5401`, `5405`, `5101`, `5102` (ou qualquer outro CFOP futuro sem duplicatas): **`Sem Boleto`** (selo neutro), **NUNCA** gerando erro ou item no Índice de Divergências.
 3. **Caso 3 — Venda À Vista / Pagamento na Entrega (Prazo `<= 1 dia` em `FATURA/DUPLICATAS`):**
-   - Vendas na condição `000 - A VISTA` (ou dinheiro/PIX na entrega do dia seguinte) preenchem `FATURA/DUPLICATAS` com vencimento **no mesmo dia da emissão (D+0)** ou **no dia seguinte (D+1)** (ex.: Emissão `23/12/2026`, Vencimento `24/12/2026`), sem gerar boleto bancário.
-   - Se a diferença entre o vencimento da parcela e a `DATA DE EMISSÃO` da DANFE for **`<= 1 dia`**, classificar como **`Sem Boleto (À Vista / Entrega D+1)`** com selo visual neutro/informativo (azul ou cinza), **NÃO** exigir boleto e **NÃO** incluir no Índice de Divergências.
+   - Vendas na condição `000 - A VISTA` (ou dinheiro/PIX na entrega do dia seguinte) preenchem `FATURA/DUPLICATAS` com vencimento **no mesmo dia da emissão (D+0)** ou **no dia seguinte (D+1)**. Classificar como **`Sem Boleto (À Vista / Entrega D+1)`** com selo neutro, **NÃO** exigir boleto e **NÃO** incluir no Índice de Divergências.
 4. **Caso 4 — Parcela a Prazo (`>= 2 dias` em `FATURA/DUPLICATAS`):**
    - **Exceção Rede Supermercados BH (exclusivamente pelo nome — todas as lojas/CNPJs):** Destinatário (ou Pagador no boleto) contendo `SUPERMERCADOS BH`, `SUPERMERCADO BH` ou `BH SUPERMERCADO` (insensível a maiúsculas/acentos) é classificado como **`OK • Boleto Dispensado (Rede BH)`**. A NF permanece na carga, nos totais e na regra de **Cópia para Cobertura da Empresa `0301` (`DISTRIBUIDORA IGARAPE`)**, não anexa boleto na impressão e não gera aviso; boletos da Rede BH também são ignorados sem aparecer como `"Boleto sem NF vinculada"`.
    - **Demais clientes com boleto encontrado:** Parear normalmente com status **`Pareado (Boleto Anexo)`**.
-   - **Demais clientes sem boleto correspondente:** Como a DANFE do TOTVS não diferencia na impressão se um título a prazo é **Boleto Bancário** ou **Depósito / Cheque / Transferência parcelado**, classificar como **`Sem Boleto Anexo (Conferir: Depósito/Cheque ou Boleto Faltante)`** com selo visual âmbar/amarelo suave (aviso de conferência, **NÃO** erro vermelho bloqueante nem item no Índice de Divergências).
-5. **Painel de Conferência de Títulos a Prazo Sem Boleto (Substituindo o Erro Crítico Vermelho):**
-   - Sempre que 1 ou mais notas com parcela(s) **`>= 2 dias`** (não pertencentes à Rede Supermercados BH) ficarem sem boleto anexo nos PDFs enviados, exibir um **quadro informativo âmbar/amarelo discreto** com o título **`Conferência de Pagamento a Prazo — Notas Sem Boleto Anexo (X nota(s))`** e o subtítulo **`Verifique se o pagamento é via Depósito/Cheque ou se faltou baixar o boleto:`**, listando **`Pedido XXXXX (NF XXXXXXXX — NOME DO CLIENTE • Venc. DD/MM/AAAA • R$ X.XXX,XX)`**, habilitar o filtro rápido **`Sem Boleto Anexo (X)`** e incluir um lembrete discreto na **Página 1 (Folha de Rosto)** do PDF consolidado final.
+   - **Demais clientes sem boleto correspondente:** Classificar como **`Sem Boleto Anexo (Conferir: Depósito/Cheque ou Boleto Faltante)`** com selo visual âmbar/amarelo suave (aviso de conferência, **NÃO** erro vermelho bloqueante nem item no Índice de Divergências).
+5. **Interface Executiva de Leitura Rápida (3 Segundos):**
+   - **Card `Cobertura Empresa 0301 (Distribuidora Igarapé)`** em azul suave com dois indicadores grandes lado a lado (`Água 20L: XXX UN` e `Vasilhame PP: XXX UN`) e subtexto único: *"Folha de somatória pronta na Página 2 do PDF consolidado."*
+   - **Painel `Conferir Pagamento a Prazo (Sem Boleto Anexo)`** em âmbar suave, subtexto *"Confirmar se é Depósito/Cheque ou se faltou baixar o boleto:"*, com lista limpa de 1 item por linha: `Pedido XXXXX (NF XXXXXXXX) — NOME DO CLIENTE — Venc. DD/MM/AAAA • R$ X.XXX,XX`.
+   - **Painel Vermelho:** Reservado exclusivamente a erros reais de conferência (ex.: boleto enviado sem nota correspondente, falha de leitura ou divergência de CNPJ/valor).
 
 ## 5. Regras de Leitura e Pareamento dos Boletos (Banco do Brasil / TOTVS)
 - **Suporte a Múltiplos Arquivos PDF Simultâneos:** O Card 3 ("Boletos da Carga") aceita 1 ou múltiplos arquivos PDF simultaneamente (via seleção múltipla e Drag & Drop), acumulando novos arquivos enviados sem duplicar arquivos com mesmo nome e tamanho.

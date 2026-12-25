@@ -16,6 +16,7 @@ import {
 } from '../types/audit';
 import {
   getBoletoRequiredDuplicates,
+  getExemptEmptyCfopLabel,
   isMissingBoletoRecord,
   validateCfopAndNatureza,
 } from './auditEngine';
@@ -313,16 +314,20 @@ function extractNaturezaOperacao(lines: string[]): string {
 }
 
 function extractCfop(lines: string[], text: string): string {
-  // Check explicit known CFOPs in product item lines or CFOP field
-  const knownMatch = text.match(/\b(5401|5405|5910|6910)\b/);
-  if (knownMatch) return knownMatch[1];
-
+  // Priorize campo/coluna explícita CFOP (ex.: "CFOP...5401" ou "CFOP 5102") para evitar falsos positivos em endereços/códigos
   for (let i = 0; i < lines.length; i += 1) {
     if (/\bCFOP\b/i.test(lines[i])) {
-      const m = (lines[i] + ' ' + (lines[i + 1] ?? '')).match(/\b([123567]\d{3})\b/);
-      if (m) return m[1];
+      const dotted = lines[i].match(/CFOP\.{0,8}([123567]\d{3})\b/i);
+      if (dotted?.[1]) return dotted[1];
+      const next = (lines[i] + ' ' + (lines[i + 1] ?? '')).match(/\b([123567]\d{3})\b/);
+      if (next?.[1]) return next[1];
     }
   }
+
+  const knownMatch = text.match(
+    /\b(5401|5405|5101|5102|5910|6910|5911|6911|5949|6949|1105|5908|5909)\b/,
+  );
+  if (knownMatch) return knownMatch[1];
 
   const genericMatch = text.match(/\b([56]\d{3})\b/);
   return genericMatch ? genericMatch[1] : '';
@@ -589,20 +594,23 @@ function classifyDanfePaymentCondition(
   declaredDuplicates: DeclaredDuplicate[],
   isBonificacao: boolean,
   isBoletoExemptBh: boolean,
+  cfop: string,
 ): {
   paymentCondition: PaymentCondition;
   paymentConditionLabel: string;
   paymentTermMatched?: string;
 } {
-  // Caso 1 — Bonificação / Remessa Não Onerosa (CFOP 5910 ou 6910)
+  // Caso 1 — Bonificação / Amostra Grátis (CFOP 5910, 6910, 5911, 6911)
   if (isBonificacao) {
     return {
       paymentCondition: 'bonificacao',
-      paymentConditionLabel: 'Bonificação (Isento)',
+      paymentConditionLabel: getExemptEmptyCfopLabel(cfop) === 'Amostra Grátis (Isento)'
+        ? 'Amostra Grátis (Isento)'
+        : 'Bonificação (Isento)',
     };
   }
 
-  // Caso 2 — Quadro FATURA/DUPLICATAS vazio em notas de venda (CFOP 5401 / 5405)
+  // Caso 2 — Quadro FATURA/DUPLICATAS vazio (nunca bloqueia como erro vermelho)
   if (declaredDuplicates.length === 0) {
     const faturaSliceMatch = combinedText.match(
       /FATURA\s*\/?\s*DUPLICATAS([\s\S]{0,600}?)(?:TOTAL\s+DOS\s+PRODUTOS|C[ÁA]LCULO\s+DO\s+IMPOSTO)/i,
@@ -620,7 +628,7 @@ function classifyDanfePaymentCondition(
 
     return {
       paymentCondition: 'avista_pix',
-      paymentConditionLabel: 'Sem Boleto (À Vista / Cond. BON / Sem Título)',
+      paymentConditionLabel: getExemptEmptyCfopLabel(cfop),
       paymentTermMatched: cashMatch?.[1],
     };
   }
@@ -878,6 +886,7 @@ export async function parseInvoicePdfFiles(
       declaredDuplicates,
       cfopAudit.isBonificacao,
       isBoletoExemptBh,
+      cfop,
     );
 
     return {
@@ -1795,7 +1804,7 @@ function drawCoverPages(
       rec.status === 'divergencia'
         ? 'DIVERGENCIA'
         : rec.isBonificacao
-          ? `OK (Bonif. ${rec.cfop || '5910'})`
+          ? `OK (${getExemptEmptyCfopLabel(rec.cfop)})`
           : rec.isBoletoExemptBh
             ? 'OK - Dispensado (Rede BH)'
             : isConferenceNote
@@ -1803,7 +1812,7 @@ function drawCoverPages(
               : rec.boletos.length === 0 && rec.paymentCondition === 'avista_d1'
                 ? 'Sem Boleto (A Vista/D+1)'
                 : rec.boletos.length === 0 && rec.declaredDuplicates.length === 0
-                  ? 'Sem Boleto (A Vista/BON)'
+                  ? getExemptEmptyCfopLabel(rec.cfop)
                   : rec.boletos.length === 1
                     ? `1x ${rec.boletos[0].dueDate}`
                     : `${rec.boletos.length} parcelas`;
