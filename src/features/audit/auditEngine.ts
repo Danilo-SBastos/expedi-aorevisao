@@ -6,7 +6,7 @@ import type {
   CoverageOtherProductTotal,
   CoverageSummary,
   InvoiceRecord,
-} from '../types/audit';
+} from './types';
 import {
   diffDaysBetweenBrDates,
   formatCnpjOrCpf,
@@ -15,7 +15,7 @@ import {
   normalizeDigits,
   normalizeTextUpper,
   padNf,
-} from './formatters';
+} from '../../lib/formatters';
 
 export const STANDARD_EXEMPT_EMPTY_CFOPS = new Set([
   '5401',
@@ -60,61 +60,26 @@ export function validateCfopAndNatureza(cfop: string, naturezaRaw: string): Cfop
   const natNorm = normalizeTextUpper(naturezaRaw);
 
   if (cleanCfop === '5401') {
-    return {
-      valid: true,
-      isBonificacao: false,
-      operationLabel: 'Venda c/ ST',
-    };
+    return { valid: true, isBonificacao: false, operationLabel: 'Venda c/ ST' };
   }
-
   if (cleanCfop === '5405') {
-    return {
-      valid: true,
-      isBonificacao: false,
-      operationLabel: 'Revenda Substituído',
-    };
+    return { valid: true, isBonificacao: false, operationLabel: 'Revenda Substituído' };
   }
-
   if (cleanCfop === '5101') {
-    return {
-      valid: true,
-      isBonificacao: false,
-      operationLabel: 'Venda Produção Estab.',
-    };
+    return { valid: true, isBonificacao: false, operationLabel: 'Venda Produção Estab.' };
   }
-
   if (cleanCfop === '5102') {
-    return {
-      valid: true,
-      isBonificacao: false,
-      operationLabel: 'Venda Merc. Terceiros',
-    };
+    return { valid: true, isBonificacao: false, operationLabel: 'Venda Merc. Terceiros' };
   }
-
   if (cleanCfop === '5910' || cleanCfop === '6910') {
-    return {
-      valid: true,
-      isBonificacao: true,
-      operationLabel: 'Remessa em Bonificação',
-    };
+    return { valid: true, isBonificacao: true, operationLabel: 'Remessa em Bonificação' };
   }
-
   if (cleanCfop === '5911' || cleanCfop === '6911') {
-    return {
-      valid: true,
-      isBonificacao: true,
-      operationLabel: 'Amostra Grátis',
-    };
+    return { valid: true, isBonificacao: true, operationLabel: 'Amostra Grátis' };
   }
-
   if (cleanCfop === '5949' || cleanCfop === '6949') {
-    return {
-      valid: true,
-      isBonificacao: false,
-      operationLabel: 'Troca / Outra Saída',
-    };
+    return { valid: true, isBonificacao: false, operationLabel: 'Troca / Outra Saída' };
   }
-
   if (cleanCfop === '1105' || cleanCfop === '5908' || cleanCfop === '5909') {
     return {
       valid: true,
@@ -211,7 +176,7 @@ export function rebuildInvoiceDivergences(record: InvoiceRecord): InvoiceRecord 
     }
   } else if (record.boletos.length > 0) {
     reasons.push(
-      `CFOP ${record.cfop || '5910'} (Bonificação) isento de cobrança, mas possui ${record.boletos.length} boleto(s) vinculado(s).`,
+      `CFOP ${record.cfop || '5910'} (${record.operationLabel}) isento de cobrança, mas possui ${record.boletos.length} boleto(s) vinculado(s).`,
     );
   }
 
@@ -348,22 +313,18 @@ export function pairInvoicesWithBoletos(
     const matched = eligibleBoletos.filter((b) => {
       if (usedBoletoIds.has(b.id)) return false;
 
-      // 1) If both beneficiary CNPJ and issuer CNPJ are known, they must agree
       if (b.beneficiaryCnpj && inv.issuerCnpj && b.beneficiaryCnpj !== inv.issuerCnpj) {
         return false;
       }
 
-      // 2) NF number match (normalized without leading zeros)
       const bNfNorm = b.nfBaseNumber || (b.nfNumber ? normalizeDigits(b.nfNumber) : '');
       const nfMatches = Boolean(invNfNorm && bNfNorm && invNfNorm === bNfNorm);
 
-      // 3) Fallback pedido match
       const bPedNorm = b.pedido ? normalizeDigits(b.pedido) : '';
       const pedMatches = Boolean(invPedNorm && bPedNorm && invPedNorm === bPedNorm);
 
       if (!nfMatches && !pedMatches) return false;
 
-      // 4) Strict payer CNPJ validation
       if (b.payerCnpj && inv.customerCnpjDigits && b.payerCnpj !== inv.customerCnpjDigits) {
         return Boolean(b.beneficiaryCnpj && inv.issuerCnpj && b.beneficiaryCnpj === inv.issuerCnpj);
       }
@@ -376,7 +337,6 @@ export function pairInvoicesWithBoletos(
   }
 
   // Pass 2: Safe fallback for scrambled tabular PDFs
-  // Locate 5-9 digit NF number anywhere in the boleto page when Beneficiário CNPJ AND Pagador CPF/CNPJ match identically
   for (const boleto of eligibleBoletos) {
     if (usedBoletoIds.has(boleto.id)) continue;
     if (!boleto.beneficiaryCnpj || !boleto.payerCnpj) continue;

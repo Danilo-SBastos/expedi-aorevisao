@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Code2, Copy, Check, X } from 'lucide-react';
-import type { InvoiceRecord } from '../types/audit';
+import type { InvoiceRecord } from '../features/audit';
 
 interface RawTextModalProps {
   record: InvoiceRecord | null;

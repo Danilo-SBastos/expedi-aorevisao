@@ -1,5 +1,5 @@
 import { CheckCircle2, Download, Loader2, Printer } from 'lucide-react';
-import type { AuditSummary } from '../types/audit';
+import type { AuditSummary } from '../features/audit';
 
 interface StickyExportBarProps {
   summary: AuditSummary;

@@ -18,6 +18,14 @@
   - Nunca recriar, renderizar em `<canvas>`, converter em imagem ou reescrever o conteúdo das páginas das Notas Fiscais ou dos Boletos.
   - Utilizar `pdfjs-dist` **exclusivamente em modo somente-leitura** para extrair os metadados de indexação (`NF`, `Pedido`, `CNPJ`, `CFOP`, `Vencimento` e `Valor`).
   - Na montagem do PDF final com `pdf-lib`, utilizar obrigatoriamente `pdfDoc.copyPages(sourcePdf, [pageIndex])` para clonar binariamente cada página original intacta — preservando 100% dos vetores, fontes, códigos de barras, QR Codes PIX e layout fiscal exatamente como foram enviados, alterando apenas a ordem sequencial das páginas e inserindo a Folha de Rosto de auditoria na Página 1.
+- **Arquitetura Modular (`bulletproof-react`) e Blindagem de Tipos:**
+  - `src/lib/pdf/pdfParser.ts`: leitura e extração isolada somente-leitura via `pdfjs-dist` (DANFEs e boletos).
+  - `src/lib/pdf/pdfExporter.ts`: geração isolada do PDF consolidado via `pdf-lib` (Folha de Rosto, Página 2 de Cobertura `0301` e clonagem binária via `copyPages`).
+  - `src/lib/schemas.ts`: validação em tempo de execução com **`zod`** para cada registro de DANFE, produto, duplicata e boleto (com padrões seguros contra campos ausentes ou `NaN`).
+  - `src/lib/formatters.ts` e `src/lib/utils.ts`: formatadores brasileiros blindados contra `NaN`/`Infinity` e utilitário `cn()`.
+  - `src/features/audit/`: tipos de domínio (`types.ts`, espelho fiscal `COMPANY_CONFIG`) e motor isolado de regras fiscais, tabela de CFOPs, exceção Supermercados BH, pareamento e somatória `0301` (`auditEngine.ts`).
+  - `src/components/ui/`: primitivos reutilizáveis no padrão **`shadcn/ui`** (`Badge`, `Button`, `Card`, `Input`, `Table`) combinados com ícones `lucide-react`.
+  - `src/components/AuditTableSection.tsx`: tabela de conferência construída com **`@tanstack/react-table`**, busca rápida por Pedido/NF/Cliente/CNPJ e filtros rápidos (`Todas`, `Com Boleto`, `Sem Boleto / Isento`, `Conferir Sem Boleto`, `Empresa 0301`, `Divergências`).
 
 ## 2. Cadastro Oficial das Empresas Emitentes (Espelho Fiscal) e Regra de Cópia para Cobertura
 O sistema opera com duas empresas do grupo (padrão TOTVS), identificadas **exclusivamente pelo CNPJ do Emitente** extraído da DANFE (e/ou pelo card de upload em que o PDF foi enviado), nunca pelo prefixo do número do pedido. O campo `/Num.Pedido:` nos Dados Adicionais aceita qualquer sequência numérica (`/Num\.Pedido:\s*(\d+)/i`, padrão `xxxxxx`):

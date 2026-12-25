@@ -7,9 +7,12 @@ import {
   OctagonAlert,
   Truck,
 } from 'lucide-react';
-import type { AuditSummary, InvoiceRecord } from '../types/audit';
-import { getBoletoRequiredDuplicates } from '../utils/auditEngine';
-import { formatCurrencyBRL, formatQuantity, formatWeightKg } from '../utils/formatters';
+import {
+  getBoletoRequiredDuplicates,
+  type AuditSummary,
+  type InvoiceRecord,
+} from '../features/audit';
+import { formatCurrencyBRL, formatQuantity, formatWeightKg } from '../lib/formatters';
 
 interface ExecutiveSummarySectionProps {
   summary: AuditSummary;

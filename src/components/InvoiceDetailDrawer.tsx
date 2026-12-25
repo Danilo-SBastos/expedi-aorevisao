@@ -12,13 +12,15 @@ import {
   Unlink,
   X,
 } from 'lucide-react';
-import { COMPANY_CONFIG, type BoletoItem, type InvoiceRecord } from '../types/audit';
 import {
+  COMPANY_CONFIG,
   getBoletoRequiredDuplicates,
   getExemptEmptyCfopLabel,
   isMissingBoletoRecord,
-} from '../utils/auditEngine';
-import { formatCurrencyBRL, formatOrderNumber, formatWeightKg } from '../utils/formatters';
+  type BoletoItem,
+  type InvoiceRecord,
+} from '../features/audit';
+import { formatCurrencyBRL, formatOrderNumber, formatWeightKg } from '../lib/formatters';
 
 interface InvoiceDetailDrawerProps {
   record: InvoiceRecord | null;

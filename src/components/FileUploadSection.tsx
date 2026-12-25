@@ -15,8 +15,8 @@ import {
   COMPANY_CONFIG,
   type FileSlotKey,
   type UploadedPdfFile,
-} from '../types/audit';
-import { formatCountLabel, formatFileSize } from '../utils/formatters';
+} from '../features/audit';
+import { formatCountLabel, formatFileSize } from '../lib/formatters';
 
 interface FileUploadSectionProps {
   filesBySlot: Record<FileSlotKey, UploadedPdfFile[]>;

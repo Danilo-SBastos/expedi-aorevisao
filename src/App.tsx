@@ -8,20 +8,18 @@ import { InvoiceDetailDrawer } from './components/InvoiceDetailDrawer';
 import { LgpdPrivacyModal } from './components/LgpdPrivacyModal';
 import { RawTextModal } from './components/RawTextModal';
 import { StickyExportBar } from './components/StickyExportBar';
-import type {
-  AuditFilter,
-  BoletoItem,
-  FileSlotKey,
-  InvoiceRecord,
-  UploadedPdfFile,
-} from './types/audit';
 import {
   computeAuditSummary,
   filterRecords,
   pairInvoicesWithBoletos,
   rebuildInvoiceDivergences,
   sortAndLabelBoletos,
-} from './utils/auditEngine';
+  type AuditFilter,
+  type BoletoItem,
+  type FileSlotKey,
+  type InvoiceRecord,
+  type UploadedPdfFile,
+} from './features/audit';
 import {
   exportFinalInterleavedPdf,
   exportReorderedBoletosPdf,
@@ -30,7 +28,7 @@ import {
   parseInvoicePdfFiles,
   revokeAllDownloadUrls,
   yieldToMainThread,
-} from './utils/pdfProcessor';
+} from './lib/pdf';
 
 type ToastKind = 'success' | 'error' | 'info';
 

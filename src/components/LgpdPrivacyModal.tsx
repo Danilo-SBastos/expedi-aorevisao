@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { HardDrive, Lock, ShieldCheck, Trash2, X } from 'lucide-react';
-import { COMPANY_CONFIG } from '../types/audit';
+import { COMPANY_CONFIG } from '../features/audit';
 
 interface LgpdPrivacyModalProps {
   open: boolean;

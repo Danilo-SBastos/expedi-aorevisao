@@ -1,31 +1,36 @@
+function safeFinite(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
 export function formatCurrencyBRL(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency',
     currency: 'BRL',
-  }).format(value);
+  }).format(safeFinite(value));
 }
 
 export function formatWeightKg(value: number): string {
   return `${new Intl.NumberFormat('pt-BR', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
-  }).format(value)} kg`;
+  }).format(safeFinite(value))} kg`;
 }
 
 export function formatQuantity(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
-  }).format(value);
+  }).format(safeFinite(value));
 }
 
 export function formatOrderNumber(index: number): string {
-  return `#${String(index).padStart(2, '0')}`;
+  return `#${String(Math.max(1, Math.trunc(safeFinite(index)))).padStart(2, '0')}`;
 }
 
 export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
+  const safeBytes = Math.max(0, safeFinite(bytes));
+  if (safeBytes < 1024) return `${safeBytes} B`;
+  const kb = safeBytes / 1024;
   if (kb < 1024) return `${kb.toFixed(0)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
 }
@@ -33,18 +38,21 @@ export function formatFileSize(bytes: number): string {
 export function parseBrazilianNumber(raw: string): number {
   const cleaned = raw.replace(/[^\d.,-]/g, '').trim();
   if (!cleaned) return 0;
+  let parsed = 0;
   if (cleaned.includes(',') && cleaned.includes('.')) {
     const lastComma = cleaned.lastIndexOf(',');
     const lastDot = cleaned.lastIndexOf('.');
     if (lastComma > lastDot) {
-      return Number(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+      parsed = Number(cleaned.replace(/\./g, '').replace(',', '.'));
+    } else {
+      parsed = Number(cleaned.replace(/,/g, ''));
     }
-    return Number(cleaned.replace(/,/g, '')) || 0;
+  } else if (cleaned.includes(',')) {
+    parsed = Number(cleaned.replace(',', '.'));
+  } else {
+    parsed = Number(cleaned);
   }
-  if (cleaned.includes(',')) {
-    return Number(cleaned.replace(',', '.')) || 0;
-  }
-  return Number(cleaned) || 0;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 export function parseBrDateToSortKey(dateStr: string): string {
@@ -115,5 +123,6 @@ export function formatCnpjOrCpf(digits: string): string {
 }
 
 export function formatCountLabel(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+  const safeCount = Math.max(0, Math.trunc(safeFinite(count)));
+  return `${safeCount} ${safeCount === 1 ? singular : plural}`;
 }
