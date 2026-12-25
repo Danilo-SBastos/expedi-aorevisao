@@ -98,16 +98,16 @@ Classificação definitiva da condição de pagamento na leitura da DANFE (Regra
 
 ## 6. Estrutura Obrigatória do PDF Final Gerado
 Ao clicar em exportar o PDF completo, gerar um único arquivo com:
-1. **Página 1 — Folha de Rosto / Relatório Executivo de Auditoria:**
-   - Cabeçalho com data/hora, espelho fiscal oficial completo (Razão Social, CNPJ, Inscrição Estadual, Endereço, Telefone e CRT) das empresas emitentes presentes na carga, e totais da carga (Qtd NFs `0202`, Qtd NFs `0301`, Qtd Boletos, Peso Bruto Total em kg e Volumes).
-   - **Lembrete Discreto de Conferência (Sem Boleto Anexo):** Quando houver notas com parcela(s) `>= 2 dias` sem boleto anexo, exibir quadro âmbar/amarelo discreto na Página 1 com o título *CONFERENCIA DE PAGAMENTO A PRAZO - NOTAS SEM BOLETO ANEXO* orientando a verificar se o pagamento é via Depósito/Cheque ou se faltou baixar o boleto.
-   - **Bloco de Cópia para Cobertura (Destaque):** Lista explícita dos números de pedido extraídos (`/Num.Pedido:`) da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA` — CNPJ `33.240.107/0001-66`) que precisam de cópia na pasta de cobertura.
-   - **Índice de Divergências / Erros:** Tabela listando `Pedido | NF | Cliente | Descrição do Possível Erro` (ou selo verde *"Nenhuma divergência encontrada — Carga 100% conferida"*).
-   - **Resumo Ordenado da Rota:** Checklist sequencial de conferência rápida.
+1. **Página 1 — Folha de Rosto / Relatório Executivo de Auditoria (fiel ao visual limpo do app):**
+   - Cabeçalho com data/hora, espelho fiscal oficial completo (Razão Social, CNPJ, Inscrição Estadual, Endereço, Telefone e CRT) das empresas emitentes presentes na carga, e cards de KPI (`Total de Notas`, `Boletos Casados`, `Peso Bruto / Vol.` com ajuste dinâmico de fonte para **nunca truncar valores monetários em `R$`** e `Divergências`).
+   - **Card de Resumo da Empresa 0301 (azul suave):** Título `COBERTURA EMPRESA 0301 (DISTRIBUIDORA IGARAPE LTDA)`, indicadores em destaque lado a lado (`Água 20L: XXX UN  |  Vasilhame PP: XXX UN`), resumo opcional de outros itens e legenda em 1 linha: *"Detalhamento completo e somatória na Página 2 deste PDF."*
+   - **Card "Conferência de Pagamento a Prazo (Sem Boleto Anexo)" (âmbar suave):** Subtexto *"Confirmar se é Depósito/Cheque ou se faltou baixar o boleto:"* e **lista limpa de 1 nota por linha** (`• Pedido XXXXX (NF XXXXXXXX) — NOME DO CLIENTE — Venc. DD/MM/AAAA - R$ X.XXX,XX`), com quebra automática de altura e paginação quando necessário.
+   - **Índice de Divergências / Erros ou Faixa Verde de Status:** Garantia de margem inferior mínima (`safeBottomY`) com quebra automática de página para que a faixa *"Nenhuma divergência encontrada - Carga 100% conferida"* ou o índice de erros nunca fiquem cortados na borda inferior do PDF.
+   - **Resumo Ordenado da Rota:** Checklist sequencial de conferência rápida (com quebra segura antes das linhas de assinatura).
 2. **Página 2 — Resumo para Cobertura Fiscal — Empresa 0301 (Condicional):**
    - Gerada **exclusivamente** quando a carga contiver 1 ou mais notas fiscais da Empresa `0301` (`DISTRIBUIDORA IGARAPE LTDA`), logo após a Folha de Rosto.
-   - **Bloco 1 (Cards em Destaque):** `TOTAL ÁGUA 20 LITROS (020700003): XXX UN` e `TOTAL GARRAFÃO VASILHAME PP (020100010): XXX UN` com valores totais em R$, mais quadro extra caso existam outros produtos nas notas da `0301`.
-   - **Bloco 2 (Tabela Detalhada):** Colunas `NF-e | Pedido | Cliente / Loja | Produto | Qtd | Valor (R$)`, encerrando com a linha de **Total Geral de Unidades e Valor da 0301**.
+   - **Bloco 1 (Cards em Destaque em azul suave):** `TOTAL ÁGUA 20 LITROS (020700003): XXX UN` e `TOTAL GARRAFÃO VASILHAME PP (020100010): XXX UN` com valores totais em R$, mais quadro extra caso existam outros produtos nas notas da `0301`.
+   - **Bloco 2 (Tabela Detalhada):** Colunas `NF-e | Pedido | Cliente / Loja | Produto | Qtd | Valor (R$)`, deixando **respiro vertical em branco de `18pt`** após a última linha da tabela antes do quadro **`TOTAL GERAL EMPRESA 0301 (COBERTURA)`** (com quebra automática de página caso não caiba na folha atual).
 3. **Páginas Seguintes — Pacote Intercalado na Ordem Exata da Rota (Clonagem Binária via `copyPages`):**
    - Sequência: Notas da Empresa `0202` na ordem original (seguidas de todas as notas da Empresa `0301`, caso enviadas).
    - Para cada NF: `Todas as folhas originais da NF (01/02, 02/02...)` → `Boleto(s) original(is) vinculado(s) ordenados por vencimento` → próxima NF.

@@ -1466,157 +1466,284 @@ function drawCoverPages(
       borderColor: rgb(0.886, 0.91, 0.941),
       borderWidth: 1,
     });
-    page.drawText(sanitizePdfText(kpi.label), {
-      x: x + 8,
+    const rawLabel = sanitizePdfText(kpi.label);
+    const rawValue = sanitizePdfText(kpi.value);
+    const rawSub = sanitizePdfText(kpi.sub);
+
+    const maxTextW = kpiW - 14;
+    let valueSize = 11.5;
+    while (valueSize > 8 && fontBold.widthOfTextAtSize(rawValue, valueSize) > maxTextW) {
+      valueSize -= 0.4;
+    }
+
+    let subSize = 6.8;
+    while (subSize > 4.9 && fontRegular.widthOfTextAtSize(rawSub, subSize) > maxTextW) {
+      subSize -= 0.25;
+    }
+
+    page.drawText(rawLabel, {
+      x: x + 7,
       y: kpiY + 36,
       size: 6.5,
       font: fontBold,
       color: rgb(0.28, 0.33, 0.41),
     });
-    page.drawText(sanitizePdfText(kpi.value), {
-      x: x + 8,
+    page.drawText(rawValue, {
+      x: x + 7,
       y: kpiY + 20,
-      size: 11.5,
+      size: valueSize,
       font: fontBold,
       color: rgb(0.059, 0.09, 0.165),
     });
-    page.drawText(sanitizePdfText(truncateText(kpi.sub, 28)), {
-      x: x + 8,
+    page.drawText(rawSub, {
+      x: x + 7,
       y: kpiY + 8,
-      size: 6.8,
+      size: subSize,
       font: fontRegular,
       color: rgb(0.39, 0.45, 0.55),
     });
   });
 
-  let cursorY = kpiY - 12;
-
-  // Coverage Banner (Empresa 0301)
-  if (summary.coverageRecords.length > 0) {
-    const pedidoList = summary.coverageRecords
-      .map((r) => `Ped ${r.pedido} (NF ${r.nfNumber} - ${r.customerName})`)
-      .join('; ');
-    const fullCovMsg = sanitizePdfText(
-      `Tirar copia fisica dos pedidos: ${pedidoList} e arquivar na pasta de cobertura.`,
-    );
-
-    // Word-wrap across lines inside the cover box so all 0301 orders are shown in full
-    const wrappedLines: string[] = [];
-    let currentLine = '';
-    for (const word of fullCovMsg.split(' ')) {
-      const candidate = currentLine ? `${currentLine} ${word}` : word;
-      if (candidate.length > 106) {
-        if (currentLine) wrappedLines.push(currentLine);
-        currentLine = word;
-      } else {
-        currentLine = candidate;
-      }
+  const safeBottomY = 76;
+  const ensureSpace = (neededHeight: number) => {
+    if (cursorY - neededHeight < safeBottomY) {
+      page = pdfDoc.addPage([595.28, 841.89]);
+      cursorY = height - 48;
     }
-    if (currentLine) wrappedLines.push(currentLine);
+  };
 
-    const covBoxH = 24 + wrappedLines.length * 11;
+  let cursorY = kpiY - 14;
+
+  // Card de Resumo da Empresa 0301 (visual limpo azul suave fiel ao app)
+  if (summary.coverageRecords.length > 0) {
+    const cov = summary.coverageSummary;
+    const hasOthers = cov.otherItems.length > 0;
+    const covBoxH = hasOthers ? 88 : 74;
+    ensureSpace(covBoxH);
+
+    // Outer soft-blue card
     page.drawRectangle({
       x: margin,
       y: cursorY - covBoxH,
       width: width - margin * 2,
       height: covBoxH,
-      color: rgb(1, 0.984, 0.922),
-      borderColor: rgb(0.992, 0.902, 0.541),
+      color: rgb(0.937, 0.965, 1.0), // #EFF6FF
+      borderColor: rgb(0.749, 0.859, 0.996), // #BFDBFE
       borderWidth: 1,
     });
+
     page.drawText(
-      sanitizePdfText(
-        `ACAO OBRIGATORIA - COPIA PARA COBERTURA (0301 - ${COMPANY_CONFIG['0301'].name} - CNPJ ${COMPANY_CONFIG['0301'].cnpjFormatted})`,
-      ),
+      sanitizePdfText('COBERTURA EMPRESA 0301 (DISTRIBUIDORA IGARAPE LTDA)'),
       {
-        x: margin + 10,
-        y: cursorY - 14,
-        size: 7.4,
+        x: margin + 12,
+        y: cursorY - 16,
+        size: 8.2,
         font: fontBold,
-        color: rgb(0.573, 0.251, 0.055),
+        color: rgb(0.118, 0.227, 0.541), // #1E3A8A
       },
     );
-    wrappedLines.forEach((lineText, idx) => {
-      page.drawText(lineText, {
-        x: margin + 10,
-        y: cursorY - 27 - idx * 11,
+
+    // Inner clean white indicator box: Água 20L | Vasilhame PP
+    const indTop = cursorY - 24;
+    const indH = 26;
+    const innerW = width - margin * 2 - 24;
+    page.drawRectangle({
+      x: margin + 12,
+      y: indTop - indH,
+      width: innerW,
+      height: indH,
+      color: rgb(1, 1, 1),
+      borderColor: rgb(0.835, 0.894, 0.988),
+      borderWidth: 0.8,
+    });
+
+    const aguaText = sanitizePdfText(`Agua 20L: ${formatQuantity(cov.agua20lQuantity)} UN`);
+    const vasilhameText = sanitizePdfText(
+      `Vasilhame PP: ${formatQuantity(cov.vasilhamePpQuantity)} UN`,
+    );
+    const halfW = innerW / 2;
+
+    page.drawText(aguaText, {
+      x: margin + 12 + (halfW - fontBold.widthOfTextAtSize(aguaText, 11)) / 2,
+      y: indTop - 17,
+      size: 11,
+      font: fontBold,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+
+    // Subtle vertical divider between the two indicators
+    page.drawLine({
+      start: { x: margin + 12 + halfW, y: indTop - 5 },
+      end: { x: margin + 12 + halfW, y: indTop - indH + 5 },
+      thickness: 0.8,
+      color: rgb(0.835, 0.894, 0.988),
+    });
+
+    page.drawText(vasilhameText, {
+      x: margin + 12 + halfW + (halfW - fontBold.widthOfTextAtSize(vasilhameText, 11)) / 2,
+      y: indTop - 17,
+      size: 11,
+      font: fontBold,
+      color: rgb(0.059, 0.09, 0.165),
+    });
+
+    if (hasOthers) {
+      const othersText = cov.otherItems
+        .map((o) => `${o.description}: ${formatQuantity(o.quantity)} ${o.unit}`)
+        .join('  |  ');
+      page.drawText(sanitizePdfText(truncateText(`Outros: ${othersText}`, 102)), {
+        x: margin + 12,
+        y: cursorY - 63,
+        size: 6.9,
+        font: fontRegular,
+        color: rgb(0.118, 0.227, 0.541),
+      });
+    }
+
+    page.drawText(
+      sanitizePdfText('Detalhamento completo e somatoria na Pagina 2 deste PDF.'),
+      {
+        x: margin + 12,
+        y: cursorY - covBoxH + 10,
         size: 7.4,
         font: fontRegular,
-        color: rgb(0.573, 0.251, 0.055),
-      });
-    });
-    cursorY -= covBoxH + 10;
+        color: rgb(0.118, 0.227, 0.541),
+      },
+    );
+
+    cursorY -= covBoxH + 12;
   }
 
-  // Soft Amber Conference Reminder (Notas a Prazo Sem Boleto Anexo — Depósito/Cheque ou Boleto Faltante)
+  // Soft Amber Conference List (1 nota por linha, com quebra automática de página quando necessário)
   if (summary.missingBoletoRecords.length > 0) {
-    const missingList = summary.missingBoletoRecords
-      .map((r) => {
-        const dueDates = getBoletoRequiredDuplicates(r)
+    const missingItems = summary.missingBoletoRecords;
+    const rowH = 15;
+    const headerH = 34;
+    let itemIdx = 0;
+
+    while (itemIdx < missingItems.length) {
+      const isContinued = itemIdx > 0;
+      const minBlockH = headerH + rowH + 10;
+      if (cursorY - minBlockH < safeBottomY) {
+        page = pdfDoc.addPage([595.28, 841.89]);
+        cursorY = height - 48;
+      }
+
+      const maxRowsHere = Math.max(
+        1,
+        Math.floor((cursorY - safeBottomY - headerH - 8) / rowH),
+      );
+      const chunk = missingItems.slice(itemIdx, itemIdx + maxRowsHere);
+      const boxH = headerH + chunk.length * rowH + 8;
+
+      page.drawRectangle({
+        x: margin,
+        y: cursorY - boxH,
+        width: width - margin * 2,
+        height: boxH,
+        color: rgb(1.0, 0.98, 0.914), // #FFFBEB
+        borderColor: rgb(0.984, 0.824, 0.486), // #FCD34D
+        borderWidth: 0.9,
+      });
+
+      const titleLabel = isContinued
+        ? `Conferencia de Pagamento a Prazo (Sem Boleto Anexo) - continuacao (${missingItems.length})`
+        : `Conferencia de Pagamento a Prazo (Sem Boleto Anexo) - ${missingItems.length} ${
+            missingItems.length === 1 ? 'nota' : 'notas'
+          }`;
+      page.drawText(sanitizePdfText(titleLabel), {
+        x: margin + 12,
+        y: cursorY - 14,
+        size: 8.2,
+        font: fontBold,
+        color: rgb(0.573, 0.251, 0.055),
+      });
+      page.drawText(
+        sanitizePdfText('Confirmar se e Deposito/Cheque ou se faltou baixar o boleto:'),
+        {
+          x: margin + 12,
+          y: cursorY - 26,
+          size: 7.2,
+          font: fontRegular,
+          color: rgb(0.573, 0.251, 0.055),
+        },
+      );
+
+      chunk.forEach((rec, localIdx) => {
+        const dueDates = getBoletoRequiredDuplicates(rec)
           .map((d) => d.dueDate)
           .filter(Boolean);
         const dueText = dueDates.length > 0 ? dueDates.join(', ') : 'N/D';
-        return `Pedido ${r.pedido} (NF ${r.nfNumber} - ${r.customerName} - Venc. ${dueText} - ${formatCurrencyBRL(r.value)})`;
-      })
-      .join('; ');
-    const fullMissingMsg = sanitizePdfText(
-      `Verifique se o pagamento e via Deposito/Cheque ou se faltou baixar o boleto: ${missingList}`,
-    );
+        const rowTopY = cursorY - headerH - localIdx * rowH;
+        const textY = rowTopY - 10;
 
-    const wrappedMissing: string[] = [];
-    let currentMissingLine = '';
-    for (const word of fullMissingMsg.split(' ')) {
-      const candidate = currentMissingLine ? `${currentMissingLine} ${word}` : word;
-      if (candidate.length > 106) {
-        if (currentMissingLine) wrappedMissing.push(currentMissingLine);
-        currentMissingLine = word;
-      } else {
-        currentMissingLine = candidate;
-      }
-    }
-    if (currentMissingLine) wrappedMissing.push(currentMissingLine);
+        if (localIdx > 0) {
+          page.drawLine({
+            start: { x: margin + 12, y: rowTopY + 1 },
+            end: { x: width - margin - 12, y: rowTopY + 1 },
+            thickness: 0.35,
+            color: rgb(0.984, 0.886, 0.651),
+          });
+        }
 
-    const missingBoxH = 24 + wrappedMissing.length * 11;
-    if (cursorY - missingBoxH < 86) {
-      page = pdfDoc.addPage([595.28, 841.89]);
-      cursorY = height - 48;
-    }
+        // Crisp drawn circle bullet (never breaks encoding across PDF viewers)
+        page.drawCircle({
+          x: margin + 15.5,
+          y: textY + 2.3,
+          size: 1.5,
+          color: rgb(0.573, 0.251, 0.055),
+        });
 
-    page.drawRectangle({
-      x: margin,
-      y: cursorY - missingBoxH,
-      width: width - margin * 2,
-      height: missingBoxH,
-      color: rgb(1.0, 0.98, 0.914),
-      borderColor: rgb(0.984, 0.824, 0.486),
-      borderWidth: 0.9,
-    });
-    page.drawText(
-      sanitizePdfText(
-        `CONFERENCIA DE PAGAMENTO A PRAZO - NOTAS SEM BOLETO ANEXO (${summary.missingBoletoRecords.length} ${summary.missingBoletoRecords.length === 1 ? 'NOTA' : 'NOTAS'})`,
-      ),
-      {
-        x: margin + 10,
-        y: cursorY - 14,
-        size: 7.4,
-        font: fontBold,
-        color: rgb(0.573, 0.251, 0.055),
-      },
-    );
-    wrappedMissing.forEach((lineText, idx) => {
-      page.drawText(lineText, {
-        x: margin + 10,
-        y: cursorY - 27 - idx * 11,
-        size: 7.2,
-        font: fontRegular,
-        color: rgb(0.573, 0.251, 0.055),
+        const rightText = sanitizePdfText(`Venc. ${dueText}  -  ${formatCurrencyBRL(rec.value)}`);
+        const rightW = fontMono.widthOfTextAtSize(rightText, 7.2);
+        const rightX = width - margin - 12 - rightW;
+
+        const leftPrefix = sanitizePdfText(`Pedido ${rec.pedido} (NF ${rec.nfNumber}) - `);
+        const leftPrefixW = fontBold.widthOfTextAtSize(leftPrefix, 7.3);
+        const availNameW = Math.max(40, rightX - (margin + 22 + leftPrefixW) - 10);
+
+        let nameDisplay = sanitizePdfText(rec.customerName);
+        if (fontRegular.widthOfTextAtSize(nameDisplay, 7.2) > availNameW) {
+          while (
+            nameDisplay.length > 3 &&
+            fontRegular.widthOfTextAtSize(`${nameDisplay}...`, 7.2) > availNameW
+          ) {
+            nameDisplay = nameDisplay.slice(0, -1);
+          }
+          nameDisplay = `${nameDisplay.trimEnd()}...`;
+        }
+
+        page.drawText(leftPrefix, {
+          x: margin + 22,
+          y: textY,
+          size: 7.3,
+          font: fontBold,
+          color: rgb(0.573, 0.251, 0.055),
+        });
+        page.drawText(nameDisplay, {
+          x: margin + 22 + leftPrefixW,
+          y: textY,
+          size: 7.2,
+          font: fontRegular,
+          color: rgb(0.15, 0.18, 0.24),
+        });
+        page.drawText(rightText, {
+          x: rightX,
+          y: textY,
+          size: 7.2,
+          font: fontMono,
+          color: rgb(0.573, 0.251, 0.055),
+        });
       });
-    });
-    cursorY -= missingBoxH + 10;
+
+      cursorY -= boxH + 12;
+      itemIdx += chunk.length;
+    }
   }
 
-  // Divergence Table OR Green All-Clear Badge
+  // Divergence Table OR Green All-Clear Badge (with guaranteed bottom margin)
   if (summary.totalDivergenceIssues === 0) {
+    ensureSpace(32);
     page.drawRectangle({
       x: margin,
       y: cursorY - 30,
@@ -1636,7 +1763,7 @@ function drawCoverPages(
         color: rgb(0.024, 0.373, 0.275),
       },
     );
-    cursorY -= 42;
+    cursorY -= 44;
   } else {
     const issueRows: Array<{ pedido: string; nf: string; cliente: string; desc: string }> = [];
     summary.divergenceRecords.forEach((rec) => {
@@ -1656,40 +1783,58 @@ function drawCoverPages(
       });
     });
 
-    const displayedIssues = issueRows.slice(0, 6);
-    const boxH = 26 + displayedIssues.length * 14;
-    page.drawRectangle({
-      x: margin,
-      y: cursorY - boxH,
-      width: width - margin * 2,
-      height: boxH,
-      color: rgb(0.996, 0.949, 0.949),
-      borderColor: rgb(0.996, 0.792, 0.792),
-      borderWidth: 1,
-    });
-    page.drawText(
-      sanitizePdfText(`INDICE DE DIVERGENCIAS / ERROS (${issueRows.length})`),
-      {
-        x: margin + 10,
-        y: cursorY - 14,
-        size: 8.5,
-        font: fontBold,
-        color: rgb(0.6, 0.106, 0.106),
-      },
-    );
+    const displayedIssues = issueRows;
+    let issueIdx = 0;
+    while (issueIdx < displayedIssues.length) {
+      const headerH = 24;
+      const rowH = 14;
+      if (cursorY - (headerH + rowH + 6) < safeBottomY) {
+        page = pdfDoc.addPage([595.28, 841.89]);
+        cursorY = height - 48;
+      }
 
-    displayedIssues.forEach((item, idx) => {
-      const iy = cursorY - 28 - idx * 14;
-      const line = `Ped ${item.pedido} | NF ${item.nf} | ${truncateText(item.cliente, 20)} | ${truncateText(item.desc, 48)}`;
-      page.drawText(sanitizePdfText(line), {
-        x: margin + 10,
-        y: iy,
-        size: 7.2,
-        font: fontRegular,
-        color: rgb(0.6, 0.106, 0.106),
+      const maxRowsHere = Math.max(1, Math.floor((cursorY - safeBottomY - headerH - 6) / rowH));
+      const chunk = displayedIssues.slice(issueIdx, issueIdx + maxRowsHere);
+      const boxH = headerH + chunk.length * rowH + 6;
+
+      page.drawRectangle({
+        x: margin,
+        y: cursorY - boxH,
+        width: width - margin * 2,
+        height: boxH,
+        color: rgb(0.996, 0.949, 0.949),
+        borderColor: rgb(0.996, 0.792, 0.792),
+        borderWidth: 1,
       });
-    });
-    cursorY -= boxH + 12;
+      page.drawText(
+        sanitizePdfText(
+          issueIdx === 0
+            ? `INDICE DE DIVERGENCIAS / ERROS (${issueRows.length})`
+            : `INDICE DE DIVERGENCIAS / ERROS - continuacao (${issueRows.length})`,
+        ),
+        {
+          x: margin + 10,
+          y: cursorY - 14,
+          size: 8.5,
+          font: fontBold,
+          color: rgb(0.6, 0.106, 0.106),
+        },
+      );
+
+      chunk.forEach((item, idx) => {
+        const iy = cursorY - 28 - idx * rowH;
+        const line = `Ped ${item.pedido} | NF ${item.nf} | ${truncateText(item.cliente, 20)} | ${truncateText(item.desc, 48)}`;
+        page.drawText(sanitizePdfText(line), {
+          x: margin + 10,
+          y: iy,
+          size: 7.2,
+          font: fontRegular,
+          color: rgb(0.6, 0.106, 0.106),
+        });
+      });
+      cursorY -= boxH + 14;
+      issueIdx += chunk.length;
+    }
   }
 
   // Checklist Header
@@ -1844,7 +1989,10 @@ function drawCoverPages(
     cursorY -= 17;
   });
 
-  // Footer signature lines on last cover page
+  // Footer signature lines on last cover page (ensure clean gap above lines)
+  if (cursorY < 86) {
+    page = pdfDoc.addPage([595.28, 841.89]);
+  }
   page.drawLine({
     start: { x: margin, y: 56 },
     end: { x: margin + 210, y: 56 },
@@ -1936,7 +2084,7 @@ function drawCoverageSummaryPages(
     y: cursorY,
     size: 8.5,
     font: fontBold,
-    color: rgb(0.573, 0.251, 0.055),
+    color: rgb(0.118, 0.227, 0.541),
   });
   cursorY -= 12;
 
@@ -1964,16 +2112,16 @@ function drawCoverageSummaryPages(
       y: cursorY - cardH,
       width: cardW,
       height: cardH,
-      color: rgb(1.0, 0.984, 0.922),
-      borderColor: rgb(0.961, 0.62, 0.043),
-      borderWidth: 1.4,
+      color: rgb(0.937, 0.965, 1.0), // #EFF6FF
+      borderColor: rgb(0.576, 0.773, 0.992), // #93C5FD
+      borderWidth: 1.2,
     });
     page.drawText(sanitizePdfText(card.label), {
       x: x + 12,
       y: cursorY - 17,
       size: 7.4,
       font: fontBold,
-      color: rgb(0.573, 0.251, 0.055),
+      color: rgb(0.118, 0.227, 0.541),
     });
     page.drawText(sanitizePdfText(card.qty), {
       x: x + 12,
@@ -2067,7 +2215,7 @@ function drawCoverageSummaryPages(
   cursorY = drawDetailHeader(page, cursorY - 6);
 
   cov.detailRows.forEach((row, i) => {
-    if (cursorY < 88) {
+    if (cursorY < 96) {
       page = pdfDoc.addPage([595.28, 841.89]);
       drawHeader(page);
       cursorY = drawDetailHeader(page, height - 92);
@@ -2140,39 +2288,43 @@ function drawCoverageSummaryPages(
     cursorY -= 17;
   });
 
-  // Final Row: Total Geral de Unidades e Valor da 0301
-  if (cursorY < 76) {
+  // Final Row: Total Geral de Unidades e Valor da 0301 (respiro branco de 18pt abaixo da última linha + quebra automática)
+  const totalBoxH = 26;
+  const lastRowLineY = cursorY + 13;
+  let totalBoxTopY = lastRowLineY - 18;
+
+  if (totalBoxTopY - totalBoxH < 64) {
     page = pdfDoc.addPage([595.28, 841.89]);
     drawHeader(page);
-    cursorY = height - 96;
+    totalBoxTopY = height - 96;
   }
 
   page.drawRectangle({
     x: margin,
-    y: cursorY - 6,
+    y: totalBoxTopY - totalBoxH,
     width: width - margin * 2,
-    height: 22,
-    color: rgb(1.0, 0.984, 0.922),
-    borderColor: rgb(0.961, 0.62, 0.043),
-    borderWidth: 1,
+    height: totalBoxH,
+    color: rgb(0.937, 0.965, 1.0), // #EFF6FF
+    borderColor: rgb(0.576, 0.773, 0.992), // #93C5FD
+    borderWidth: 1.1,
   });
   page.drawText(sanitizePdfText('TOTAL GERAL EMPRESA 0301 (COBERTURA)'), {
-    x: margin + 8,
-    y: cursorY + 2,
+    x: margin + 10,
+    y: totalBoxTopY - 16.5,
     size: 8.2,
     font: fontBold,
-    color: rgb(0.573, 0.251, 0.055),
+    color: rgb(0.118, 0.227, 0.541),
   });
   page.drawText(sanitizePdfText(`${formatQuantity(cov.totalQuantity)} UN`), {
     x: margin + 412,
-    y: cursorY + 2,
+    y: totalBoxTopY - 16.5,
     size: 8.2,
     font: fontBold,
     color: rgb(0.059, 0.09, 0.165),
   });
   page.drawText(sanitizePdfText(formatCurrencyBRL(cov.totalValue)), {
     x: margin + 462,
-    y: cursorY + 2,
+    y: totalBoxTopY - 16.5,
     size: 8.2,
     font: fontBold,
     color: rgb(0.059, 0.09, 0.165),
